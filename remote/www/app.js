@@ -1,0 +1,341 @@
+/* Part of PULSE TV Launcher. Copyright 2026 Soham Penkar.
+   SPDX-License-Identifier: Apache-2.0 */
+/* PULSE phone remote. Runs inside the Android app and in a phone browser (served by the TV). */
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const store = {
+  get: key => { try { return localStorage.getItem(key) || ''; } catch { return ''; } },
+  set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } },
+};
+const servedByTv = location.pathname.startsWith('/remote');
+let base = store.get('pulse_base');
+let token = store.get('pulse_token');
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(Boolean));
+  return node;
+}
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'icon');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', PULSE_ICONS[name] || '');
+  svg.append(path);
+  return svg;
+}
+$$('[data-icon]').forEach(node => node.prepend(icon(node.dataset.icon)));
+const online = value => $('#state').classList.toggle('online', value);
+let toastTimer;
+function toast(text) {
+  const t = $('#toast');
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
+}
+function normaliseHost(value) {
+  let host = value.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+  if (!/:\d+$/.test(host)) host += ':5000';
+  return `http://${host}`;
+}
+
+async function api(path, { body, method, quiet, timeout = 30000 } = {}) {
+  const init = { method: method || (body !== undefined ? 'POST' : 'GET'), headers: { 'X-Pulse-Token': token }, signal: AbortSignal.timeout(timeout) };
+  if (body instanceof FormData) init.body = body;
+  else if (body !== undefined) { init.body = JSON.stringify(body); init.headers['Content-Type'] = 'application/json'; }
+  try {
+    const res = await fetch(base + path, init);
+    if (res.status === 401 && path !== '/api/pair') { showConnect('This phone is no longer paired.'); return { ok: false }; }
+    const data = await res.json();
+    if (!data.ok && !quiet) toast(data.error || 'That did not work');
+    return data;
+  } catch {
+    if (!quiet) toast('Cannot reach the TV');
+    return { ok: false, offline: true };
+  }
+}
+const send = (path, body = {}) => { navigator.vibrate?.(12); return api(path, { body }); };
+
+/* ---------- pairing ---------- */
+let pollTimer = null;
+function showConnect(message = '') {
+  clearTimeout(pollTimer);
+  pollTimer = null;
+  $('#connect').hidden = false;
+  $('#app').hidden = true;
+  $('#power-button').hidden = true;
+  online(false);
+  $('#status').textContent = 'Not connected';
+  $('#pair-error').textContent = message;
+  $('#host').value = servedByTv ? location.host : base.replace('http://', '');
+}
+$('#pair-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  base = normaliseHost($('#host').value);
+  token = '';
+  const ping = await api('/api/ping', { quiet: true, timeout: 6000 });
+  if (!ping.ok) { $('#pair-error').textContent = 'Cannot reach PULSE at that address. Check the Wi-Fi and the address.'; return; }
+  const r = await api('/api/pair', { body: { pin: $('#pin').value.trim(), name: /Android/i.test(navigator.userAgent) ? 'Android phone' : 'Phone' }, quiet: true });
+  if (!r.ok) { $('#pair-error').textContent = r.error || 'Pairing failed'; return; }
+  token = r.token;
+  store.set('pulse_base', base);
+  store.set('pulse_token', token);
+  $('#pin').value = '';
+  showApp();
+});
+
+async function showApp() {
+  $('#connect').hidden = true;
+  $('#app').hidden = false;
+  $('#power-button').hidden = false;
+  $('#status').textContent = 'Connecting…';
+  await loadState();
+  if (!pollTimer) poll();
+}
+
+/* ---------- live state ---------- */
+let seq = -1;
+async function poll() {
+  pollTimer = null;
+  if (!document.hidden) {
+    const r = await api(`/api/poll?since=${seq}`, { quiet: true, timeout: 8000 });
+    if (r.ok) {
+      seq = r.seq;
+      online(true);
+      $('#status').textContent = r.media.playing ? `Playing ${r.media.title}` : r.on_home ? 'On Home' : r.media.title || 'Connected';
+      for (const e of r.events) {
+        if (e.kind === 'agent') chat(e.text, e.role);
+        if (['apps', 'history', 'settings'].includes(e.kind)) loadState();
+      }
+    } else if (r.offline) {
+      online(false);
+      $('#status').textContent = 'Reconnecting…';
+    }
+    if ($('#app').hidden) return;
+  }
+  pollTimer = setTimeout(poll, 1500);
+}
+
+let loading = false;
+async function loadState() {
+  if (loading) return;
+  loading = true;
+  const [boot, home] = await Promise.all([api('/api/bootstrap', { quiet: true }), api('/api/home', { quiet: true })]);
+  loading = false;
+  if (boot.ok) {
+    $('#apps').replaceChildren(...boot.apps.filter(a => !a.hidden).map(appButton));
+    $$('[data-setting]').forEach(s => { s.value = boot.settings[s.dataset.setting]; });
+    $$('#keys-form input').forEach(i => { i.placeholder = boot.keys[i.name.replace('_key', '')] ? 'Saved' : 'Not set'; });
+  }
+  if (home.ok) $('#continue').replaceChildren(...(home.continue_watching.length ? home.continue_watching.map(c =>
+    el('button', { className: 'line tap', onclick: () => send('/api/continue', { key: c.key }) }, icon('play'), el('span', { textContent: c.title })))
+    : [el('div', { className: 'line' }, el('span', {}, el('small', { textContent: 'Nothing yet' })))]));
+}
+function appButton(app) {
+  const letter = app.name.slice(0, 1).toUpperCase();
+  const face = el('span', { className: 'face' });
+  face.style.background = app.color || '#20242f';
+  if (app.icon) {
+    const query = app.icon.startsWith('/media/') ? `${app.icon.includes('?') ? '&' : '?'}t=${encodeURIComponent(token)}` : '';
+    const image = el('img', { alt: '' });
+    image.onerror = () => face.replaceChildren(letter);
+    image.src = base + app.icon + query;
+    face.append(image);
+  } else face.append(letter);
+  return el('button', { onclick: () => send('/api/launch', { app: app.id }) }, face, el('span', { className: 'name', textContent: app.name }));
+}
+
+/* ---------- tabs ---------- */
+$$('[data-tab]').forEach(button => button.addEventListener('click', () => {
+  $$('[data-tab]').forEach(b => b.classList.toggle('active', b === button));
+  $$('[data-page]').forEach(p => { p.hidden = p.dataset.page !== button.dataset.tab; });
+  scrollTo(0, 0);
+  if (button.dataset.tab === 'system') loadSystem();
+  if (button.dataset.tab === 'browse') loadState();
+}));
+
+$$('[data-mode]').forEach(button => button.addEventListener('click', () => {
+  $$('[data-mode]').forEach(b => b.classList.toggle('active', b === button));
+  $$('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== button.dataset.mode; });
+}));
+
+/* ---------- remote buttons (arrows repeat while held) ---------- */
+$$('[data-key]').forEach(button => {
+  const key = button.dataset.key;
+  const repeats = ['up', 'down', 'left', 'right'].includes(key);
+  let timer = null;
+  const stop = () => { clearTimeout(timer); timer = null; };
+  button.addEventListener('pointerdown', () => {
+    send('/api/key', { key });
+    if (!repeats) return;
+    const again = delay => { timer = setTimeout(async () => { await api('/api/key', { body: { key }, quiet: true }); if (timer) again(110); }, delay); };
+    again(450);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(e => button.addEventListener(e, stop));
+});
+const on = (selector, handler) => $$(selector).forEach(b => b.addEventListener('click', () => handler(b.dataset, b)));
+on('[data-action]', d => send('/api/action', { action: d.action }));
+on('[data-media]', d => send('/api/media', { command: d.media }));
+on('[data-seek]', d => send('/api/media', { command: 'seek', value: Number(d.seek) }));
+on('[data-volume]', async d => { const r = await send('/api/volume', { delta: Number(d.volume) }); if (r.ok) toast(`Volume ${r.volume.level}%`); });
+on('[data-mute]', () => send('/api/volume', { mute: 'toggle' }));
+on('[data-power-menu]', () => send('/api/action', { action: 'power_menu' }));
+on('[data-power]', d => {
+  if (['shutdown', 'restart'].includes(d.power) && !confirm(`${d.power === 'shutdown' ? 'Shut down' : 'Restart'} the Raspberry Pi?`)) return;
+  send('/api/power', { action: d.power });
+});
+on('[data-cec]', async d => { const r = await send('/api/cec', { action: d.cec }); if (r.ok) toast('Sent'); });
+on('[data-sleep]', async d => { const r = await send('/api/sleep', { minutes: Number(d.sleep) }); if (r.ok) toast(d.sleep === '0' ? 'Sleep timer off' : `TV sleeps in ${d.sleep} minutes`); });
+on('[data-api]', async (d, button) => { if (d.confirm && !confirm(d.confirm)) return; const r = await send(d.api); if (r.ok) toast(`${button.textContent.trim()}: done`); });
+
+/* ---------- touchpad ---------- */
+const pad = $('#pad');
+const touches = new Map();
+let motion = { dx: 0, dy: 0, scroll: 0 }, travelled = 0, started = 0, fingers = 0, flushing = false;
+async function flush() {
+  if (flushing) return;
+  flushing = true;
+  while (motion.dx || motion.dy || motion.scroll) {
+    const next = motion;
+    motion = { dx: 0, dy: 0, scroll: 0 };
+    await api('/api/pointer', { body: next, quiet: true });
+  }
+  flushing = false;
+}
+pad.addEventListener('pointerdown', e => {
+  pad.setPointerCapture(e.pointerId);
+  if (!touches.size) { travelled = 0; started = Date.now(); fingers = 0; }
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  fingers = Math.max(fingers, touches.size);
+});
+pad.addEventListener('pointermove', e => {
+  const last = touches.get(e.pointerId);
+  if (!last) return;
+  const dx = e.clientX - last.x, dy = e.clientY - last.y;
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  travelled += Math.abs(dx) + Math.abs(dy);
+  if (fingers > 1) motion.scroll -= dy * 2; else { motion.dx += dx * 2.4; motion.dy += dy * 2.4; }
+  flush();
+});
+['pointerup', 'pointercancel'].forEach(type => pad.addEventListener(type, e => {
+  touches.delete(e.pointerId);
+  if (type === 'pointerup' && !touches.size && fingers === 1 && travelled < 10 && Date.now() - started < 400) send('/api/pointer', { click: true });
+}));
+
+/* ---------- forms ---------- */
+const form = (id, handler) => $(id).addEventListener('submit', e => { e.preventDefault(); handler(e.target); });
+form('#text-form', async () => { const input = $('#text'); if (input.value) { await send('/api/text', { text: input.value }); input.value = ''; } });
+form('#url-form', async () => { const r = await send('/api/cast', { url: $('#url').value.trim().replace(/^(?!https?:\/\/)/i, 'https://') }); if (r.ok) toast('Opened on TV'); });
+form('#add-form', async f => { const r = await send('/api/apps', Object.fromEntries(new FormData(f))); if (r.ok) { f.reset(); toast('Added'); } });
+form('#keys-form', async f => {
+  const keys = Object.fromEntries([...new FormData(f)].filter(([, v]) => v.trim()));
+  if (!Object.keys(keys).length) return toast('Enter a key first');
+  const r = await send('/api/keys', keys);
+  if (r.ok) { f.reset(); toast('Saved on the TV'); loadState(); }
+});
+form('#search-form', async () => {
+  const q = $('#query').value.trim();
+  if (!q) return;
+  const box = $('#results');
+  box.replaceChildren(el('p', { textContent: 'Searching…' }));
+  const r = await api(`/api/search?q=${encodeURIComponent(q)}`);
+  if (!r.ok) return box.replaceChildren();
+  const chips = links => el('div', { className: 'chips' }, ...links.map(l => el('button', { type: 'button', textContent: l.label, onclick: () => send('/api/launch', { app: l.app, url: l.url }) })));
+  const rows = [...r.videos, ...r.titles].map(m => el('div', { className: 'title' }, m.poster ? el('img', { src: m.poster, alt: '', loading: 'lazy' }) : null,
+    el('div', {}, el('b', { textContent: m.title }), el('small', { textContent: m.year || '' }), chips(m.links))));
+  box.replaceChildren(el('h2', { textContent: 'Search inside' }), chips(r.quick), el('div', { className: 'card' }, ...rows));
+});
+$$('[data-setting]').forEach(s => s.addEventListener('change', () => send('/api/settings', { [s.dataset.setting]: s.value })));
+
+/* ---------- agent and voice ---------- */
+function chat(text, who) {
+  const box = $('#chat');
+  box.append(el('div', { className: who, textContent: text }));
+  while (box.children.length > 60) box.firstChild.remove();
+  box.scrollTop = box.scrollHeight;
+}
+form('#agent-form', () => { const input = $('#ask'); const text = input.value.trim(); if (!text) return; input.value = ''; send('/api/agent', { text }); });
+let recorder = null;
+$('#mic').addEventListener('click', async () => {
+  const button = $('#mic'), input = $('#ask');
+  const prompt = text => { input.placeholder = text; };
+  if (recorder) { recorder.stop(); return; }
+  if (!navigator.mediaDevices?.getUserMedia) return toast('Voice needs the Android app. In a browser, use your keyboard’s microphone.');
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { return toast('Allow microphone access to talk to PULSE'); }
+  const chunks = [];
+  recorder = new MediaRecorder(stream);
+  const limit = setTimeout(() => recorder?.stop(), 15000);
+  recorder.ondataavailable = e => chunks.push(e.data);
+  recorder.onstop = async () => {
+    clearTimeout(limit);
+    stream.getTracks().forEach(t => t.stop());
+    const type = recorder.mimeType;
+    recorder = null;
+    button.classList.remove('recording');
+    prompt('Thinking…');
+    const data = new FormData();
+    data.append('audio', new Blob(chunks, { type }), type.includes('mp4') ? 'speech.mp4' : type.includes('ogg') ? 'speech.ogg' : 'speech.webm');
+    await api('/api/agent/voice', { body: data, timeout: 60000 });
+    prompt('Ask PULSE');
+  };
+  recorder.start();
+  button.classList.add('recording');
+  prompt('Listening. Tap the microphone to send');
+});
+
+/* ---------- cast and snapshot ---------- */
+async function upload(input, purpose) {
+  const file = input.files[0];
+  if (!file) return;
+  const data = new FormData();
+  data.append('purpose', purpose);
+  data.append('file', file);
+  toast('Uploading…');
+  const r = await api('/api/upload', { body: data, timeout: 600000 });
+  input.value = '';
+  if (r.ok) toast(purpose === 'cast' ? 'Showing on TV' : 'Wallpaper added. Choose it in TV Settings.');
+}
+$('#cast-file').addEventListener('change', e => upload(e.target, 'cast'));
+$('#wall-file').addEventListener('change', e => upload(e.target, 'wallpaper'));
+$('#shot-button').addEventListener('click', () => {
+  const image = $('#shot');
+  image.onerror = () => toast('Screen not available');
+  image.src = `${base}/api/screenshot?t=${encodeURIComponent(token)}&n=${Date.now()}`;
+  image.hidden = false;
+});
+
+/* ---------- system ---------- */
+async function loadSystem() {
+  const [s, u] = await Promise.all([api('/api/system', { quiet: true }), api('/api/updates', { quiet: true })]);
+  const line = (label, value) => el('div', { className: 'line' }, el('span', { textContent: label }), el('b', { textContent: value }));
+  const action = (label, onclick) => el('button', { className: 'line tap action', textContent: label, onclick });
+  if (s.ok) $('#info').replaceChildren(line('TV remote (CEC)', s.cec.detail), line('Volume', `${s.volume.level}%`),
+    line('Temperature', `${s.temperature} °C`), line('Memory', `${(s.memory.used / 2 ** 30).toFixed(1)} / ${(s.memory.total / 2 ** 30).toFixed(1)} GB`), line('Address', s.ip || 'Offline'));
+  if (!u.ok) return;
+  const running = u.progress.state === 'running';
+  const rows = [line('System packages', running ? `${u.progress.percent}% ${u.progress.message}` : `${u.packages.length} available`)];
+  if (u.packages.length && !running) rows.push(action('Update the Pi now', async () => {
+    if (!confirm('Install updates now? Do not unplug the Pi while it runs.')) return;
+    const r = await send('/api/updates/apply');
+    if (r.ok) loadSystem();
+  }));
+  if (u.app.behind) rows.push(action(`Update PULSE (${u.app.behind} new)`, () => send('/api/updates/app')));
+  if (u.reboot_required) rows.push(line('Restart needed', 'to finish updating'));
+  rows.push(action('Check for updates', async () => { await send('/api/updates/check'); toast('Checking…'); setTimeout(loadSystem, 12000); }));
+  $('#updates').replaceChildren(...rows);
+  if (running) setTimeout(loadSystem, 3000);
+}
+$('#backup').addEventListener('click', async () => { const r = await send('/api/backup'); if (r.ok) toast(`Saved to ${r.path}`); });
+$('#forget').addEventListener('click', () => {
+  if (!confirm('Unpair this phone?')) return;
+  token = '';
+  store.set('pulse_token', '');
+  showConnect();
+});
+
+if (servedByTv) base = location.origin;
+if (base && token) showApp(); else showConnect();

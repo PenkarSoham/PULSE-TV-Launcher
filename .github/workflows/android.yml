@@ -1,0 +1,82 @@
+# Part of PULSE TV Launcher. Copyright 2026 Soham Penkar.
+# SPDX-License-Identifier: Apache-2.0
+name: Android remote APK
+
+on:
+  push:
+    branches: [main]
+    paths: ["remote/**", ".github/workflows/android.yml"]
+    tags: ["v*"]
+  pull_request:
+    paths: ["remote/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # Optional repository secrets. Without them a debug APK is built.
+      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Decode signing key
+        if: env.KEYSTORE_BASE64 != '' && github.event_name != 'pull_request'
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/pulse.keystore"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/pulse.keystore" >> "$GITHUB_ENV"
+
+      - name: Create the Android project from the web app
+        working-directory: remote
+        run: |
+          npm install --no-audit --no-fund
+          npx cap add android
+          python3 prepare-android.py
+
+      - name: Build APK
+        working-directory: remote/android
+        run: |
+          chmod +x gradlew
+          mkdir -p ../../dist
+          if [ -n "$ANDROID_KEYSTORE_FILE" ]; then
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/*.apk ../../dist/pulse-remote.apk
+          else
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../../dist/pulse-remote-debug.apk
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pulse-remote-apk
+          path: dist/*.apk
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pulse-remote-apk
+          path: dist
+      - name: Attach the APK to a GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.apk --repo "$GITHUB_REPOSITORY" --generate-notes

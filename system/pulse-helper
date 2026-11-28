@@ -1,0 +1,71 @@
+#!/bin/sh
+# Part of PULSE TV Launcher. Copyright 2026 Soham Penkar.
+# SPDX-License-Identifier: Apache-2.0
+# Root helper for PULSE. Installed root-owned to /usr/local/sbin and allowed in
+# sudoers. It accepts only the fixed commands below.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH LC_ALL=C DEBIAN_FRONTEND=noninteractive
+RUNDIR=/run/pulse-upgrade
+
+usage() { echo "usage: pulse-helper poweroff|reboot|apt-update|apt-upgrade|repair [packages]" >&2; exit 2; }
+
+[ "$#" -ge 1 ] || usage
+command=$1
+shift
+
+case "$command" in
+  poweroff|reboot)
+    [ "$#" -eq 0 ] || usage
+    systemctl "$command"
+    ;;
+  apt-update)
+    [ "$#" -eq 0 ] || usage
+    apt-get update -q
+    ;;
+  apt-upgrade)
+    [ "$#" -eq 0 ] || usage
+    if systemctl is-active --quiet pulse-upgrade.service; then exit 0; fi
+    rm -rf "$RUNDIR"
+    install -d -m 755 "$RUNDIR"
+    : > "$RUNDIR/status"
+    chmod 644 "$RUNDIR/status"
+    # A separate unit survives PULSE or the desktop restarting mid-upgrade.
+    systemctl reset-failed pulse-upgrade.service 2>/dev/null || true
+    systemd-run --quiet --collect --unit=pulse-upgrade /usr/local/sbin/pulse-helper _upgrade
+    ;;
+  _upgrade)
+    code=0
+    {
+      dpkg --configure -a &&
+      apt-get -y -o APT::Status-Fd=3 \
+        -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+        upgrade --with-new-pkgs
+    } 3>>"$RUNDIR/status" >"$RUNDIR/log" 2>&1 || code=$?
+    sync
+    echo "pulse:done:$code" >> "$RUNDIR/status"
+    exit "$code"
+    ;;
+  repair)
+    for name in "$@"; do
+      case "$name" in
+        ""|[!a-z0-9]*|*[!a-z0-9+.:-]*) echo "invalid package name" >&2; exit 2 ;;
+      esac
+      # Only packages that are already installed may be reinstalled.
+      [ "$(dpkg-query -W -f '${db:Status-Status}' "$name" 2>/dev/null)" = installed ] ||
+        { echo "not installed: $name" >&2; exit 2; }
+    done
+    dpkg --configure -a
+    apt-get -y -o Dpkg::Options::=--force-confold -f install
+    if [ "$#" -gt 0 ]; then
+      apt-get -y -o Dpkg::Options::=--force-confold install --reinstall --no-remove -- "$@"
+    fi
+    # Ask for a full filesystem check at the next boot (ext filesystems only).
+    root=$(findmnt -no SOURCE /)
+    if [ "$(findmnt -no FSTYPE /)" = ext4 ]; then tune2fs -E force_fsck "$root" || true; fi
+    sync
+    ;;
+  *)
+    usage
+    ;;
+esac

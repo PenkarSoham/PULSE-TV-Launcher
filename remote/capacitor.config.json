@@ -1,0 +1,12 @@
+{
+  "appId": "io.github.penkarsoham.pulseremote",
+  "appName": "PULSE Remote",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

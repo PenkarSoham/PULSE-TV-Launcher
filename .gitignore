@@ -1,0 +1,25 @@
+# Secrets
+.env
+*.keystore
+*.jks
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+pulse/
+
+# Logs and local data
+*.log
+data/
+
+# Speech model and scratch work
+model/
+testing_scripts/
+
+# Android build output
+remote/node_modules/
+remote/android/
+remote/package-lock.json
+dist/

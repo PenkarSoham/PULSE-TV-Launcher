@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<!-- Part of PULSE TV Launcher. Copyright 2026 Soham Penkar. SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PULSE</title>
+<link rel="icon" href="/static/onix/favicon.ico">
+<link rel="stylesheet" href="/web/css/app.css">
+</head>
+<body>
+<div id="boot"><img src="/static/server-logo.png" alt=""><h1>PULSE</h1><p>powered by ONIX</p></div>
+
+<div id="stage" aria-hidden="true">
+  <div id="wall-a" class="wall"></div>
+  <div id="wall-b" class="wall"></div>
+  <div id="backdrop" class="wall"></div>
+  <div id="clock-layer"><div id="clock-time"></div><div id="clock-date"></div></div>
+  <div id="wall-front" class="wall"></div>
+  <div id="shade"></div>
+</div>
+
+<header id="topbar">
+  <div id="greeting"><strong></strong><span></span></div>
+  <nav data-row id="top-actions"></nav>
+</header>
+
+<main id="home"></main>
+
+<div id="layers"></div>
+<div id="bubble" hidden></div>
+<div id="toast" hidden></div>
+
+<script>window.PULSE_TOKEN = "__PULSE_TOKEN__";</script>
+<script src="/remote/icons.js"></script>
+<script src="/web/js/i18n.js"></script>
+<script src="/web/js/core.js"></script>
+<script src="/web/js/home.js"></script>
+<script src="/web/js/views.js"></script>
+<script src="/web/js/system.js"></script>
+</body>
+</html>

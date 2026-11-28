@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<!-- Part of PULSE TV Launcher. Copyright 2026 Soham Penkar. SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0a0b0e">
+<title>PULSE Remote</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <strong>PULSE</strong>
+    <span id="state"><i></i><span id="status">Not connected</span></span>
+  </div>
+  <button class="icon-button" id="power-button" data-power-menu data-icon="power" aria-label="Power menu on the TV" hidden></button>
+</header>
+
+<section id="connect" class="page">
+  <div class="hero"><span class="badge" data-icon="remote"></span>
+    <h1>Connect to your TV</h1>
+    <p>On the TV open <b>Settings, Phone remote, Pair a phone</b> and enter what it shows. Both need to be on the same Wi-Fi network.</p>
+  </div>
+  <form id="pair-form">
+    <label>TV address<input id="host" placeholder="192.168.1.20" autocapitalize="off" autocorrect="off" inputmode="url" required></label>
+    <label>6-digit code<input id="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required></label>
+    <button class="primary" type="submit">Pair phone</button>
+  </form>
+  <p id="pair-error" class="error" role="alert"></p>
+</section>
+
+<main id="app" hidden>
+  <!-- remote -->
+  <section class="page remote" data-page="remote">
+    <div class="segmented" role="tablist">
+      <button data-mode="buttons" class="active">Buttons</button>
+      <button data-mode="touchpad">Touchpad</button>
+    </div>
+    <div class="mode" data-panel="buttons">
+      <div class="trio">
+        <button class="round" data-action="home"><span data-icon="home"></span><small>Home</small></button>
+        <button class="round" data-action="panel"><span data-icon="sliders"></span><small>Panel</small></button>
+        <button class="round" data-action="search"><span data-icon="search"></span><small>Search</small></button>
+      </div>
+      <div id="dpad">
+        <button class="up" data-key="up" data-icon="chevronUp" aria-label="Up"></button>
+        <button class="left" data-key="left" data-icon="chevronLeft" aria-label="Left"></button>
+        <button class="ok" data-key="ok">OK</button>
+        <button class="right" data-key="right" data-icon="chevronRight" aria-label="Right"></button>
+        <button class="down" data-key="down" data-icon="chevronDown" aria-label="Down"></button>
+      </div>
+      <div class="trio">
+        <button class="round" data-key="back"><span data-icon="back"></span><small>Back</small></button>
+        <button class="round" data-action="recents"><span data-icon="recents"></span><small>Recents</small></button>
+        <button class="round" data-action="keyboard"><span data-icon="keyboard"></span><small>Keyboard</small></button>
+      </div>
+    </div>
+    <div class="mode" data-panel="touchpad" hidden>
+      <div id="pad"><span>Slide to move, tap to select<br>Two fingers to scroll</span></div>
+      <form id="text-form" class="inline">
+        <input id="text" placeholder="Type on the TV" autocapitalize="off">
+        <button class="primary square" type="submit" data-icon="send" aria-label="Send text"></button>
+      </form>
+      <div class="trio">
+        <button class="round" data-key="back"><span data-icon="back"></span><small>Back</small></button>
+        <button class="round" data-key="ok"><span data-icon="enter"></span><small>Enter</small></button>
+        <button class="round" data-action="airmouse_toggle"><span data-icon="pointer"></span><small>Air mouse</small></button>
+      </div>
+    </div>
+    <div class="bar">
+      <button data-seek="-10" data-icon="rewind" aria-label="Back 10 seconds"></button>
+      <button data-media="playpause" data-icon="playPause" aria-label="Play or pause"></button>
+      <button data-seek="10" data-icon="forward" aria-label="Forward 10 seconds"></button>
+    </div>
+    <div class="bar">
+      <button data-volume="-5" data-icon="volumeDown" aria-label="Volume down"></button>
+      <button data-mute data-icon="mute" aria-label="Mute"></button>
+      <button data-volume="5" data-icon="volume" aria-label="Volume up"></button>
+    </div>
+  </section>
+
+  <!-- apps and search -->
+  <section class="page" data-page="browse" hidden>
+    <form id="search-form" class="inline">
+      <input id="query" type="search" placeholder="Search movies, series, YouTube">
+      <button class="primary square" type="submit" data-icon="search" aria-label="Search"></button>
+    </form>
+    <div id="results"></div>
+    <h2>Apps</h2><div id="apps" class="apps"></div>
+    <h2>Continue watching</h2><div id="continue" class="card"></div>
+  </section>
+
+  <!-- agent -->
+  <section class="page chat-page" data-page="agent" hidden>
+    <div id="chat"></div>
+    <form id="agent-form" class="inline">
+      <button id="mic" class="square" type="button" data-icon="mic" aria-label="Tap to talk"></button>
+      <input id="ask" placeholder="Ask PULSE">
+      <button class="primary square" type="submit" data-icon="send" aria-label="Send"></button>
+    </form>
+  </section>
+
+  <!-- cast -->
+  <section class="page" data-page="cast" hidden>
+    <h2>Open a web page on the TV</h2>
+    <form id="url-form" class="inline">
+      <input id="url" placeholder="Paste a web address" autocapitalize="off" inputmode="url">
+      <button class="primary" type="submit">Open</button>
+    </form>
+    <h2>From this phone</h2>
+    <div class="card">
+      <label class="line tap"><span data-icon="cast"></span><span>Show a photo or video<small>Plays on the TV straight away</small></span><input id="cast-file" type="file" accept="image/*,video/*" hidden></label>
+      <label class="line tap"><span data-icon="upload"></span><span>Add a wallpaper<small>Choose it in TV Settings</small></span><input id="wall-file" type="file" accept="image/*" hidden></label>
+      <button class="line tap" data-api="/api/wallpaper/next"><span data-icon="image"></span><span>Next wallpaper</span></button>
+    </div>
+    <h2>What is on screen</h2>
+    <img id="shot" alt="Snapshot of the TV" hidden>
+    <button id="shot-button">Take a snapshot</button>
+  </section>
+
+  <!-- system -->
+  <section class="page" data-page="system" hidden>
+    <h2>Power</h2>
+    <div class="tiles">
+      <button class="danger" data-power="shutdown"><span data-icon="power"></span>Shut down</button>
+      <button data-power="restart"><span data-icon="restart"></span>Restart</button>
+      <button data-power="screen_off"><span data-icon="monitorOff"></span>Screen off</button>
+      <button data-power="sleep"><span data-icon="moon"></span>Sleep</button>
+      <button data-cec="tv_on"><span data-icon="monitor"></span>TV on</button>
+      <button data-cec="tv_off"><span data-icon="monitorOff"></span>TV standby</button>
+    </div>
+    <h2>Sleep timer</h2>
+    <div class="segmented">
+      <button data-sleep="30">30 min</button><button data-sleep="60">60 min</button><button data-sleep="90">90 min</button><button data-sleep="0">Off</button>
+    </div>
+    <h2>Status</h2>
+    <div id="info" class="card"></div>
+    <div class="pair"><button data-cec="reconnect">Reconnect CEC</button><button data-api="/api/integrity/start">Integrity check</button></div>
+    <h2>Updates</h2>
+    <div id="updates" class="card"></div>
+    <h2>Appearance</h2>
+    <div class="card">
+      <label class="line">Layout<select data-setting="appearance"><option value="scenes">Night Scenes</option><option value="classic">Classic</option></select></label>
+      <label class="line">Scene<select data-setting="scene"><option value="night">Night</option><option value="golden">Golden Hour</option><option value="waterline">Waterline</option><option value="fog">Fog</option><option value="rainforest">Rainforest Dawn</option></select></label>
+      <label class="line">Navigation<select data-setting="navigation_mode"><option value="spatial">Spatial</option><option value="air_mouse">Air mouse</option></select></label>
+    </div>
+    <h2>API keys</h2>
+    <form id="keys-form">
+      <label>Groq (agent)<input type="password" name="groq_key" autocomplete="off"></label>
+      <label>TMDB (suggestions)<input type="password" name="tmdb_key" autocomplete="off"></label>
+      <label>YouTube (videos)<input type="password" name="youtube_key" autocomplete="off"></label>
+      <button type="submit">Save keys</button>
+    </form>
+    <h2>Add a web app</h2>
+    <form id="add-form">
+      <label>Name<input name="name" required></label>
+      <label>Address<input name="url" inputmode="url" autocapitalize="off" required></label>
+      <button type="submit">Add to TV</button>
+    </form>
+    <h2>Backup</h2>
+    <div class="pair"><button id="backup">Save on TV</button><button data-api="/api/restore" data-confirm="Restore settings from the backup on the TV?">Restore</button></div>
+    <button id="forget" class="quiet-danger">Unpair this phone</button>
+  </section>
+
+  <nav>
+    <button data-tab="remote" class="active"><span data-icon="remote"></span><small>Remote</small></button>
+    <button data-tab="browse"><span data-icon="apps"></span><small>Browse</small></button>
+    <button data-tab="agent"><span data-icon="chat"></span><small>Agent</small></button>
+    <button data-tab="cast"><span data-icon="cast"></span><small>Cast</small></button>
+    <button data-tab="system"><span data-icon="settings"></span><small>Settings</small></button>
+  </nav>
+</main>
+
+<div id="toast" role="status" hidden></div>
+<script src="icons.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

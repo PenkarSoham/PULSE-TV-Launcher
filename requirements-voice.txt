@@ -1,0 +1,2 @@
+# Optional: offline "pulse ..." wake word with a microphone plugged into the Pi.
+vosk==0.3.45

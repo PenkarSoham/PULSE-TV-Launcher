@@ -1,0 +1,30 @@
+# Part of PULSE TV Launcher. Copyright 2026 Soham Penkar.
+# SPDX-License-Identifier: Apache-2.0
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt pyflakes
+      - run: pyflakes app.py pulseos tests tools remote/prepare-android.py
+      - run: python -m unittest discover -s tests -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check JavaScript syntax
+        run: for f in web/overlay.js web/js/*.js remote/www/*.js; do node --check "$f"; done
+      - name: Check shell scripts
+        run: shellcheck run.sh install.sh uninstall.sh system/pulse-helper

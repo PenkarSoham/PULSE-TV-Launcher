@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+# Part of PULSE TV Launcher. Copyright 2026 Soham Penkar.
+# SPDX-License-Identifier: Apache-2.0
+"""Start PULSE: web server, browser, TV remote bridge and background services.
+
+    python app.py               normal start
+    python app.py --no-browser  server only (development)
+"""
+import argparse
+import fcntl
+import logging
+import os
+import signal
+import subprocess
+import sys
+import threading
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+RESTART = 75  # exit status that tells run.sh to start PULSE again
+
+
+def main():
+    parser = argparse.ArgumentParser(description="PULSE TV Launcher")
+    parser.add_argument("--no-browser", action="store_true", help="run the server without Chromium")
+    parser.add_argument("--no-cec", action="store_true", help="do not use HDMI-CEC")
+    args = parser.parse_args()
+
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(BASE / ".env")
+    except ImportError:
+        pass
+
+    from pulseos import core
+
+    lock = open(core.DATA / "pulse.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("PULSE is already running.", file=sys.stderr)
+        return 0
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(threadName)s: %(message)s",
+                        handlers=[logging.StreamHandler(),
+                                  RotatingFileHandler(core.DATA / "pulse.log", maxBytes=1_000_000, backupCount=3)])
+
+    splash = None
+    if not args.no_browser:
+        splash = subprocess.Popen([sys.executable, str(BASE / "pulseos" / "splash.py")], env=core.gui_env(),
+                                  stderr=subprocess.DEVNULL)
+
+    def close_splash():
+        if splash and splash.poll() is None:
+            splash.terminate()
+
+    from waitress import create_server
+
+    from pulseos import services, system
+    from pulseos.agent import wake
+    from pulseos.api import app, hooks
+    from pulseos.browser import browser
+    from pulseos.cec import bridge
+    from pulseos.integrity import check, guard
+
+    core.migrate_legacy()
+
+    stop = threading.Event()
+    outcome = {"code": 0}
+
+    def finish(code=0):
+        outcome["code"] = code
+        stop.set()
+        browser.shutdown()
+
+    def request_restart():
+        core.spawn(finish, RESTART, name="restart")
+
+    hooks.update(ui_ready=close_splash, restart=request_restart)
+    server = create_server(app, host=os.environ.get("PULSE_HOST", "0.0.0.0"), port=core.PORT, threads=12,
+                           max_request_body_size=1024 * 1024 * 1024, ident="PULSE")
+    core.spawn(server.run, name="http")
+
+    # An unclean previous shutdown starts the check before anyone can use the system.
+    if guard.start():
+        logging.getLogger("pulse").warning("previous shutdown was not clean; running integrity check")
+        check.state["unclean"] = True
+        check.start()
+
+    # Shut down from a thread: the main thread may be blocked waiting for Chromium.
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, lambda *_: core.spawn(finish, 0, name="stop"))
+
+    core.spawn(system.configure_display, name="display")
+    core.spawn(services.monitor, stop, name="monitor")
+    core.spawn(services.update_checker, stop, name="updates")
+    core.spawn(wake.run, name="wake-word")
+    if not args.no_cec:
+        core.spawn(bridge.run, name="cec")
+
+    try:
+        if args.no_browser:
+            while not stop.wait(1):
+                pass
+        else:
+            timer = threading.Timer(60, close_splash)
+            timer.daemon = True
+            timer.start()
+            core.spawn(browser.watch_connection, name="browser-watch")
+            browser.supervise(lambda: stop.set())
+    finally:
+        stop.set()
+        close_splash()
+        bridge.shutdown()
+        system.close_native()
+    return outcome["code"]
+
+
+if __name__ == "__main__":
+    code = main()
+    # Daemon threads (server, readers) must not delay exit.
+    logging.shutdown()
+    os._exit(code)

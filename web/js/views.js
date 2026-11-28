@@ -1,0 +1,588 @@
+/* Part of PULSE TV Launcher. Copyright 2026 Soham Penkar.
+   SPDX-License-Identifier: Apache-2.0 */
+/* Search, apps, profiles, power, agent and settings screens. */
+
+/* ---------- voice input (only if the Pi has a microphone) ---------- */
+async function dictate() {
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { toast('No microphone on the TV. Use the PULSE phone app for voice.'); return ''; }
+  const recorder = new MediaRecorder(stream), chunks = [];
+  recorder.ondataavailable = e => chunks.push(e.data);
+  const done = new Promise(resolve => { recorder.onstop = resolve; });
+  recorder.start();
+  toast('Listening for 5 seconds…');
+  await new Promise(r => setTimeout(r, 5000));
+  recorder.stop();
+  await done;
+  stream.getTracks().forEach(track => track.stop());
+  const form = new FormData();
+  form.append('audio', new Blob(chunks), 'speech.webm');
+  const r = await api('/api/transcribe', { body: form });
+  return r.ok ? r.text : '';
+}
+
+/* ---------- search ---------- */
+function openSearch(initial = '') {
+  if (ui.stack.some(l => l.search)) return;
+  const results = h('div', { class: 'results' });
+  const chips = h('div', { class: 'chips' });
+  let timer, sequence = 0;
+  const run = async query => {
+    const mine = ++sequence;
+    if (!query.trim()) { results.replaceChildren(h('p', { class: 'empty' }, 'Search movies, series, videos and apps across your services.')); chips.replaceChildren(); return; }
+    results.setAttribute('aria-busy', 'true');
+    if (!results.querySelector('.row')) results.replaceChildren(h('p', { class: 'empty' }, 'Searching…'));
+    const r = await api(`/api/search?q=${encodeURIComponent(query)}`);
+    if (mine !== sequence || !r.ok) return;
+    chips.replaceChildren(...r.suggestions.slice(0, 5).map(s => focusable({ class: 'chip', onclick: () => k.set(s) }, s)));
+    const section = (title, items) => items.length ? [h('h2', {}, title), row(items)] : [];
+    results._glide = null;
+    results.scrollTop = 0;
+    results.replaceChildren(...[
+      ...section(t('apps'), r.apps.map(a => focusable({ class: 'chip', onclick: () => launch(a.id) }, a.name))),
+      ...section('Search inside', r.quick.map(q => focusable({ class: 'chip', onclick: () => launch(q.app, q.url) }, q.label))),
+      ...section('Movies & series', r.titles.map(m => posterCard(m))),
+      ...section('YouTube', r.videos.map(m => posterCard(m))),
+    ]);
+    if (!r.titles.length && !r.videos.length) results.append(h('p', { class: 'empty' }, 'No matching titles. Try “Search inside” an app.'));
+    if (!r.has_keys.youtube) results.append(h('p', { class: 'empty' }, 'Add a YouTube API key in Settings to list videos here.'));
+    if (!r.has_keys.tmdb) results.append(h('p', { class: 'empty' }, 'Add a TMDB key in Settings to see where each title is streaming.'));
+  };
+  const k = keyboard({
+    value: initial,
+    onChange: v => { clearTimeout(timer); timer = setTimeout(() => run(v), 500); },
+    onDone: v => { clearTimeout(timer); run(v); const first = $('[data-f]', results); if (first) ui.focus(first); },
+  });
+  const voice = focusable({ class: 'btn', onclick: async () => { const text = await dictate(); if (text) k.set(text.replace(/[.?!]$/, '')); } }, icon('mic'), 'Voice');
+  const side = h('aside', { class: 'column search-side' }, k.box, k.keys, h('div', { class: 'buttons start' }, voice), chips);
+  // Right from the edge of the keyboard goes into the results.
+  const onMove = (dir, el) => {
+    if (dir !== 'right' || !side.contains(el) || nearest(el, $$('[data-f]', side), dir)) return false;
+    const y = layoutRect(el).top, cards = $$('.rail > :first-child', results);
+    const target = cards.sort((a, b) => Math.abs(layoutRect(a).top - y) - Math.abs(layoutRect(b).top - y))[0];
+    if (target) ui.focus(target);
+    return true;
+  };
+  ui.open(h('div', { class: 'full' }, h('h1', {}, t('search')), h('div', { class: 'split' }, side, h('section', {}, results))),
+    { cls: 'solid', search: true, onKey: k.onKey, onMove, onClose: () => clearTimeout(timer) });
+  run(initial);
+  ui.focus($('.key', ui.top.el), true);
+}
+P.hooks.search = letter => openSearch(letter);
+
+/* ---------- all apps ---------- */
+let appsLayer = null, moving = null;
+function openApps() {
+  moving = null;
+  const grid = h('div', { class: 'apps-grid' });
+  appsLayer = ui.open(h('div', { class: 'full' }, h('div', {}, h('h1', {}, t('apps')),
+    h('p', {}, 'Hold OK on an app to rename, move or hide it.')), grid), {
+    cls: 'solid',
+    onClose: () => { appsLayer = null; moving = null; },
+    onKey: e => {
+      if (!moving) return false;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') editApp(moving, { action: 'move', delta: e.key === 'ArrowLeft' ? -1 : 1 });
+      else if (['Enter', 'Escape', 'Backspace'].includes(e.key)) { moving = null; renderApps(); }
+      return true;
+    },
+  });
+  appsLayer.grid = grid;
+  renderApps();
+}
+function renderApps() {
+  if (!appsLayer) return;
+  const grid = appsLayer.grid;
+  const keep = grid.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+  const shown = P.apps.filter(a => !a.hidden).sort((a, b) => b.other - a.other);
+  const tool = (id, glyph, name, run) => focusable({ class: 'app', 'data-id': id, onclick: run },
+    h('span', { class: 'face', style: 'background:var(--raised)' }, icon(glyph)), h('span', { class: 'name' }, name));
+  grid.replaceChildren(...shown.map(a => appTile(a, moving === a.id ? { class: 'app moving' } : {})),
+    tool('_add', 'plus', 'Add app', addApp), tool('_hidden', 'eyeOff', 'Hidden apps', hiddenApps));
+  if (ui.top === appsLayer) ui.focus($$('.app', grid).find(e => e.dataset.id === keep) || $('.app', grid), true);
+}
+const editApp = (id, body) => post(`/api/apps/${id}`, body).then(refresh);
+
+function appMenu(app) {
+  const builtin = app.builtin;
+  menu(app.name, [
+    { glyph: 'play', label: 'Open', run: () => launch(app.id) },
+    { glyph: 'keyboard', label: 'Rename', run: async () => { const name = await ask('Rename app', { value: app.name }); if (name !== null) editApp(app.id, { action: 'rename', name }); } },
+    { glyph: 'image', label: 'Change icon', run: () => pickIcon(app) },
+    { glyph: 'chevronRight', label: 'Move', desc: 'Left and right to move, OK to finish', run: () => { if (!appsLayer) openApps(); moving = app.id; renderApps(); const el = $$('.app', appsLayer.grid).find(e => e.dataset.id === app.id); ui.focus(el, true); } },
+    { glyph: 'apps', label: app.other ? 'Move to Home dock' : 'Move to Other Apps', run: () => editApp(app.id, { action: 'other', value: !app.other }) },
+    { glyph: 'eyeOff', label: 'Hide', run: () => editApp(app.id, { action: 'hide', value: true }) },
+    { glyph: 'info', label: 'App info', run: () => menu(app.name, [
+      { label: 'Type', value: app.type === 'native' ? 'Linux app' : 'Web app' },
+      { label: app.type === 'native' ? 'Package file' : 'Address', desc: app.desktop || app.url },
+      { label: 'Included with PULSE', value: builtin ? 'Yes' : 'No' }]) },
+    { glyph: 'trash', label: builtin ? 'Remove' : 'Uninstall', desc: builtin ? 'Restore it later with Reset layout' : 'Removes the tile from PULSE', danger: true,
+      run: () => confirmDialog(`Remove ${app.name}?`, 'The tile is removed from every profile.', 'Remove', () => api(`/api/apps/${app.id}`, { method: 'DELETE' }).then(refresh)) },
+    { glyph: 'restart', label: 'Reset layout', desc: 'Default order, names and icons', run: () => post('/api/apps/reset').then(refresh) },
+  ]);
+}
+function hiddenApps() {
+  const hidden = P.apps.filter(a => a.hidden);
+  menu('Hidden apps', hidden.length ? hidden.map(a => ({ label: a.name, value: 'Show', run: () => editApp(a.id, { action: 'hide', value: false }) })) : [{ label: 'No hidden apps' }]);
+}
+function addApp() {
+  menu('Add app', [
+    { glyph: 'globe', label: 'Website', desc: 'Add any web app by address', run: async () => {
+      const name = await ask('App name'); if (!name) return;
+      const url = await ask('Web address', { value: 'https://' }); if (!url) return;
+      post('/api/apps', { name, url }).then(refresh);
+    } },
+    { glyph: 'package', label: 'Installed on this Pi', desc: 'Kodi, VLC and other programs', run: async () => {
+      const r = await api('/api/installed');
+      if (r.ok) menu('Installed apps', r.apps.map(a => ({ label: a.name, run: () => post('/api/apps', { desktop: a.desktop }).then(refresh) })));
+    } },
+  ]);
+}
+
+/* ---------- icon picker and editor ---------- */
+const PALETTE = ['#000000', '#ffffff', '#1c1f2b', '#4f8cff', '#0f6fff', '#00b8a9', '#3ddc97', '#ffd23f', '#ff8a3d', '#ff5d6c', '#e0218a', '#8f5bff', '#6b4f3a', '#8892a6'];
+async function pickIcon(app) {
+  const r = await api('/api/library?kind=icons');
+  if (!r.ok) return;
+  menu('Choose an image', [{ label: 'Default icon', run: () => editApp(app.id, { action: 'icon', icon: '' }) },
+    { label: 'Letter icon', desc: 'Colour and the first letter', run: () => iconEditor(app, null) },
+    ...r.files.map(f => ({ label: f.name, desc: f.folder, icon: f.url, run: () => iconEditor(app, f.url) }))],
+  'Pictures, Downloads, USB drives and phone uploads are listed.');
+}
+function iconEditor(app, url) {
+  const canvas = h('canvas', { width: 480, height: 480 });
+  const g = canvas.getContext('2d');
+  let image = null, zoom = 1, x = 0, y = 0, color = app.color || PALETTE[2];
+  const draw = () => {
+    g.fillStyle = color;
+    g.fillRect(0, 0, 480, 480);
+    if (image) {
+      const scale = Math.min(480 / image.width, 480 / image.height) * zoom;
+      g.drawImage(image, 240 - image.width * scale / 2 + x, 240 - image.height * scale / 2 + y, image.width * scale, image.height * scale);
+    } else {
+      g.fillStyle = color === '#ffffff' ? '#111' : '#fff';
+      g.font = `800 ${240 * zoom}px system-ui`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(app.name.slice(0, 1).toUpperCase(), 240 + x, 256 + y);
+    }
+  };
+  const button = (content, run, name) => focusable({ class: `btn ${name ? 'square' : ''}`, 'aria-label': name, onclick: () => { run(); draw(); } }, content);
+  const layer = sheet('Edit icon', null, h('div', { class: 'editor' }, canvas, h('div', { class: 'column' },
+    h('div', { class: 'swatches' }, PALETTE.map(c => focusable({ class: 'swatch', style: `background:${c}`, onclick: () => { color = c; draw(); } }))),
+    h('div', { class: 'buttons start' }, button(icon('plus'), () => { zoom *= 1.12; }, 'Zoom in'), button(icon('minus'), () => { zoom /= 1.12; }, 'Zoom out'),
+      button(icon('chevronLeft'), () => { x -= 18; }, 'Move left'), button(icon('chevronRight'), () => { x += 18; }, 'Move right'),
+      button(icon('chevronUp'), () => { y -= 18; }, 'Move up'), button(icon('chevronDown'), () => { y += 18; }, 'Move down')),
+    h('div', { class: 'buttons start' }, button('Match edge colour', () => {
+      if (!image) return;
+      const probe = h('canvas', { width: 32, height: 32 }).getContext('2d');
+      probe.drawImage(image, 0, 0, 32, 32);
+      const [r, gr, b, alpha] = probe.getImageData(0, 0, 1, 1).data;
+      if (alpha > 200) color = '#' + [r, gr, b].map(v => v.toString(16).padStart(2, '0')).join('');
+    }), focusable({ class: 'btn primary', onclick: async () => {
+      const r = await post('/api/icon', { image: canvas.toDataURL('image/png') });
+      if (r.ok) { await editApp(app.id, { action: 'icon', icon: r.icon }); ui.close(layer); }
+    } }, t('done'))))), { wide: true });
+  if (url) { image = new Image(); image.onload = draw; image.src = src(url); }
+  draw();
+}
+
+/* ---------- profiles & power ---------- */
+const COLORS = ['#4f8cff', '#ff5d6c', '#3ddc97', '#ffbd45', '#b66bff'];
+function openProfiles() {
+  const { profiles: list, active } = P.profiles;
+  const act = body => post('/api/profiles', body).then(refresh);
+  const current = list.find(p => p.id === active);
+  let layer;
+  const then = run => () => { ui.close(layer); run(); };
+  const choices = list.map(p => focusable({ class: `choice ${p.id === active ? 'current' : ''}`, 'data-autofocus': p.id === active,
+    onclick: then(() => act({ action: 'switch', id: p.id })) },
+  h('span', { class: 'avatar', style: `background:${p.color}` }, p.name.slice(0, 1).toUpperCase()), p.name));
+  if (list.length < 3) choices.push(focusable({ class: 'choice', onclick: then(async () => {
+    const name = await ask('Profile name');
+    if (name) act({ action: 'add', name, color: COLORS[list.length] });
+  }) }, h('span', { class: 'avatar', style: 'background:var(--raised-2)' }, icon('plus')), 'Add profile'));
+  layer = sheet(t('profiles'), 'Each profile has its own apps, layout and watch history.', h('div', { class: 'column' },
+    h('div', { class: 'choices' }, choices), h('div', { class: 'buttons' },
+      focusable({ class: 'btn', onclick: then(async () => { const name = await ask('Profile name', { value: current.name }); if (name) act({ action: 'edit', id: active, name, color: current.color }); }) }, 'Rename'),
+      list.length > 1 ? focusable({ class: 'btn', onclick: then(() => confirmDialog('Delete this profile?', 'Its layout and watch history are erased.', 'Delete', () => act({ action: 'delete', id: active }))) }, 'Delete') : null)));
+}
+function openPower() {
+  let layer;
+  const option = (label, glyph, action) => focusable({ class: 'choice', onclick: () => { ui.close(layer); post('/api/power', { action }); } }, icon(glyph), label);
+  layer = sheet(t('power'), 'Always switch off from here to avoid the disk check at the next start.', h('div', { class: 'column' },
+    h('div', { class: 'choices' }, option(t('shutdown'), 'power', 'shutdown'), option(t('restart'), 'restart', 'restart'),
+      option('Screen off', 'monitorOff', 'screen_off'), option('TV standby', 'moon', 'tv_off'), option('Exit to desktop', 'exit', 'exit')),
+    h('div', { class: 'buttons' }, focusable({ class: 'btn', onclick: () => ui.close(layer) }, t('cancel')))), { wide: true });
+}
+
+/* ---------- agent ---------- */
+function openAgent() {
+  if (ui.stack.some(l => l.agent)) return;
+  const log = h('div', { class: 'chat scroll' });
+  const add = (text, who) => { log.append(h('div', { class: who, dir: 'auto' }, text)); log.scrollTop = log.scrollHeight; };
+  const send = async text => { if (text.trim()) await post('/api/agent', { text }); };
+  const k = keyboard({ onDone: v => { k.set(''); send(v); } });
+  const examples = ['What should I watch?', 'Weather', 'Open YouTube', 'Set sleep timer for 30 minutes'];
+  const layer = ui.open(h('div', { class: 'sheet drawer' }, h('div', { class: 'heading' }, h('span', { class: 'badge' }, icon('chat')), h('h1', {}, 'PULSE Agent')), log,
+    h('div', { class: 'chips' }, examples.map(x => focusable({ class: 'chip', onclick: () => send(x) }, x)),
+      focusable({ class: 'chip', onclick: async () => { const text = await dictate(); if (text) send(text); } }, icon('mic'), 'Speak')),
+    k.box, k.keys), { cls: 'side', agent: true, onKey: k.onKey });
+  layer.add = add;
+  add('Type a request, or use the microphone in the phone app.', 'agent');
+  ui.focus($('.chips [data-f]', layer.el), true);
+}
+
+/* ---------- settings ---------- */
+const saveSettings = async patch => { const r = await post('/api/settings', patch); if (r.ok) { P.settings = r.settings; onSettings(); } };
+const set = (key, value) => saveSettings({ [key]: value });
+/* Rows are plain objects: switch (a toggle), more (opens something), static (information only). */
+const flag = (label, on, run, desc) => ({ label, desc, switch: !!on, run });
+const toggle = (label, key, desc) => flag(label, P.settings[key], () => set(key, !P.settings[key]), desc);
+function choice(label, current, options, apply, desc) { // options: [[value, text]]
+  return { label, desc, more: true, value: (options.find(o => o[0] === current) || [0, String(current)])[1],
+    run: () => menu(label, options.map(([value, text]) => ({ label: text, on: value === current, run: () => apply(value) }))) };
+}
+const pick = (label, key, options, desc) => choice(label, P.settings[key], options, v => set(key, v), desc);
+const nums = (key, label, values, suffix = '', desc) => pick(label, key, values.map(v => [v, `${v}${suffix}`]), desc);
+const text = (label, current, apply, options = {}) => ({ label, desc: options.desc, more: true,
+  value: options.password ? (options.set ? 'Saved' : 'Not set') : current || 'Not set',
+  run: async () => { const v = await ask(label, { value: options.password ? '' : current, password: options.password }); if (v !== null) apply(v.trim()); } });
+const button = (label, run, desc, value) => ({ label, run, desc, value });
+const link = (label, run, desc, value) => ({ label, run, desc, value, more: true });
+const info = (label, value, desc) => ({ label, value, desc, static: true });
+const group = (title, ...rows) => rows.flat().filter(Boolean).map(r => ({ ...r, group: title }));
+const agentSet = patch => saveSettings({ agent: { ...P.settings.agent, ...patch } });
+const paper = patch => saveSettings({ wallpaper: { ...P.settings.wallpaper, ...patch } }).then(loadWallpaper);
+
+const ACTION_NAMES = { default: 'Default', none: 'Do nothing', home: 'Home', back: 'Back', panel: 'Control panel', recents: 'Recent apps', search: 'Search', inputs: 'TV inputs', keyboard: 'On-screen keyboard', airmouse_toggle: 'Air mouse on/off', power_menu: 'Power menu', playpause: 'Play / pause', mute: 'Mute', volup: 'Volume up', voldown: 'Volume down', tv_off: 'TV standby', sleep_timer: 'Sleep timer', ambient: 'Ambient mode', agent: 'PULSE Agent', settings: 'Settings' };
+const actionName = a => a?.startsWith('app:') ? `Open ${P.apps.find(x => x.id === a.slice(4))?.name || 'app'}` : a?.startsWith('key:') ? `Send key ${a.slice(4)}` : ACTION_NAMES[a] || 'Default';
+function mapButton(name) {
+  const taps = ['1', '2', '3'];
+  menu(`Button: ${name}`, [...taps.map(n => {
+    const current = P.settings.button_map[name]?.[n] || 'default';
+    const effective = current === 'default' ? P.defaultMap[name]?.[n] : current;
+    const apply = action => { const map = structuredClone(P.settings.button_map); map[name] = { ...map[name], [n]: action }; saveSettings({ button_map: map }).then(() => mapButton(name)); };
+    return { label: `${n === '1' ? 'Single' : n === '2' ? 'Double' : 'Triple'} press`, value: effective ? actionName(effective) : current === 'default' ? 'Normal' : actionName(current), run: () => menu('Choose action', [
+      ...P.actions.map(a => ({ label: ACTION_NAMES[a] || a, on: a === current, run: () => apply(a) })),
+      ...P.apps.map(a => ({ label: `Open ${a.name}`, on: current === `app:${a.id}`, run: () => apply(`app:${a.id}`) })),
+      { label: 'Send a key code…', run: async () => { const k = await ask('Key to send (for example space, tab, f)'); if (k) apply(`key:${k}`); } },
+    ]) };
+  }), { label: 'Reset this button', run: () => { const map = structuredClone(P.settings.button_map); delete map[name]; set('button_map', map); } }]);
+}
+async function captureButton() {
+  const layer = sheet('Press a button', 'Press the remote button you want to change. Waiting 15 seconds.',
+    h('div', { class: 'buttons' }, focusable({ class: 'btn', onclick: () => ui.close(layer) }, t('cancel'))),
+    { onClose: () => { P.hooks.captured = null; post('/api/capture', { on: false }); clearTimeout(layer.timer); } });
+  layer.timer = setTimeout(() => ui.close(layer), 15000);
+  await post('/api/capture');
+  P.hooks.captured = key => { P.hooks.captured = null; clearTimeout(layer.timer); layer.onClose = null; ui.close(layer); mapButton(key); };
+}
+
+const SCENES = [['night', 'Night'], ['golden', 'Golden Hour'], ['waterline', 'Waterline'], ['fog', 'Fog'], ['rainforest', 'Rainforest Dawn']];
+const category = (glyph, title, about, rows) => ({ glyph, title, about, rows });
+const CATEGORIES = {
+  appearance: category('palette', () => t('appearance'), 'How Home looks and sounds', () => [
+    ...group('Home screen',
+      pick('Layout', 'appearance', [['scenes', 'Night Scenes'], ['classic', 'Classic']]),
+      pick('Scene', 'scene', SCENES),
+      toggle('Cycle through scenes', 'scene_cycle'),
+      toggle('Greeting', 'greeting'),
+      toggle('Search button', 'search_button'),
+      nums('dock_scale', 'Dock size', [50, 65, 80, 90, 100, 115, 130, 150], '%'),
+      nums('dock_rows', 'Dock rows', [1, 2, 3])),
+    ...group('Clock',
+      pick('Size', 'clock_size', [['big', 'Large'], ['small', 'Small, top left']]),
+      pick('Style', 'clock_style', [['duo', 'Glass'], ['rounded', 'Rounded'], ['tall', 'Tall']]),
+      pick('Position', 'clock_align', [['auto', 'Automatic'], ['left', 'Left'], ['center', 'Centre'], ['right', 'Right']])),
+    ...group('General',
+      choice(t('language'), P.settings.language, LANGS.map((l, i) => [l, LANG_NAMES[i]]), v => set('language', v)),
+      toggle('Interface sounds', 'ui_sounds'),
+      pick('Behind the control panel', 'panel_background', [['blur', 'Dimmed'], ['clear', 'Clear']])),
+  ]),
+  wallpaper: category('image', () => t('wallpaper'), 'Pictures, screensaver and power saving', () => { const w = P.settings.wallpaper; return [
+    ...group('Wallpaper',
+      choice('Source', w.mode, [['scene', 'Built-in scenes'], ['custom', 'My pictures'], ['folder', 'Shuffle a folder'], ['reddit', 'Reddit']], v => paper({ mode: v })),
+      link('Choose pictures', () => chooseWallpapers(false), 'Add name.fg.png beside a picture for a depth layer', `${w.files.length} selected`),
+      link('Choose folder', () => chooseWallpapers(true), w.folder),
+      text('Subreddits', w.subreddits.join(', '), v => paper({ subreddits: v.split(',').map(s => s.trim()).filter(Boolean) })),
+      choice('Change every', w.interval, [1, 2, 3, 5, 10, 15, 20, 25, 30, 60].map(v => [v, `${v} min`]), v => paper({ interval: v })),
+      button('Next wallpaper', () => post('/api/wallpaper/next').then(loadWallpaper))),
+    ...group('Screensaver and power',
+      toggle('Screensaver', 'screensaver'),
+      nums('idle_minutes', 'Start screensaver after', [1, 2, 5, 10, 20, 30], ' min'),
+      toggle('Caffeine mode', 'caffeine', 'Never start the screensaver or turn the screen off'),
+      nums('screen_off_minutes', 'Turn screen off after', [0, 15, 30, 60, 120], ' min', '0 keeps the screen on')),
+  ]; }),
+  home: category('layout', () => 'Widgets', 'What Home shows, and where you are', () => {
+    const names = { weather: 'Weather', top: 'Top movies & series', popular: 'Most watched', news: 'News', cricket: 'Cricket', football: 'Football', prayer: 'Prayer times' };
+    const on = P.settings.widgets;
+    return [
+      ...group('Widgets on Home', Object.entries(names).map(([id, name]) => flag(name, on.includes(id),
+        () => set('widgets', on.includes(id) ? on.filter(w => w !== id) : [...on, id])))),
+      ...group('Location',
+        text('Location', P.settings.location.name, async q => {
+          const r = await api(`/api/geocode?q=${encodeURIComponent(q)}`);
+          if (r.ok) menu('Choose location', r.places.length ? r.places.map(p => ({ label: p.label, run: () => saveSettings({ location: p, region: p.country || P.settings.region, news_country: p.country || P.settings.news_country }) })) : [{ label: 'No match found' }]);
+        }, { desc: 'Weather and prayer times' }),
+        text('Streaming region', P.settings.region, v => set('region', v.toUpperCase()), { desc: 'Two-letter country code' }),
+        text('News country', P.settings.news_country, v => set('news_country', v.toUpperCase()))),
+      ...group('Sources',
+        pick('Weather source', 'weather_provider', [['open-meteo', 'Open-Meteo'], ['met-norway', 'MET Norway'], ['wttr', 'wttr.in']]),
+        pick('Units', 'units', [['metric', 'Celsius'], ['imperial', 'Fahrenheit']]),
+        pick('Prayer calculation', 'prayer_method', [[1, 'Karachi'], [2, 'ISNA'], [3, 'Muslim World League'], [4, 'Umm al-Qura'], [5, 'Egypt'], [8, 'Gulf'], [9, 'Kuwait'], [10, 'Qatar'], [11, 'Singapore'], [13, 'Turkey']]),
+        text('Football leagues', P.settings.football_leagues.join(', '), v => set('football_leagues', v.split(',').map(s => s.trim()).filter(Boolean)), { desc: 'ESPN codes, e.g. eng.1, esp.1, ind.1' }),
+        text('Favourite teams', P.settings.football_teams, v => set('football_teams', v), { desc: 'Comma separated; empty shows all' })),
+    ];
+  }),
+  apps: category('apps', () => t('apps'), 'Add, hide and arrange', () => [
+    link('All apps', openApps, 'Rename, move or hide'), link('Add app', addApp), link('Hidden apps', hiddenApps),
+    button('Reset layout', () => post('/api/apps/reset').then(refresh), 'Default order, names and icons')]),
+  remote: category('remote', () => 'Remote', 'HDMI-CEC and button actions', async () => {
+    const r = await api('/api/system');
+    const cec = r.cec || { state: 'error', detail: 'Unknown' };
+    return [
+      ...group('HDMI-CEC',
+        info('TV remote', cec.state === 'active' ? 'Active' : cec.state === 'waiting' ? 'Waiting' : 'Problem', `${cec.detail}${cec.last_key ? ' · last button: ' + cec.last_key : ''}`),
+        button('Reconnect', () => post('/api/cec', { action: 'reconnect' }).then(renderSettings)),
+        toggle('Turn the TV on when PULSE starts', 'cec_turn_on_tv')),
+      ...group('Navigation',
+        pick('Mode on websites', 'navigation_mode', [['spatial', 'Spatial navigation'], ['air_mouse', 'Air mouse']]),
+        nums('air_speed', 'Air mouse speed', [20, 30, 40, 55, 70, 90]),
+        pick('Held volume button', 'volume_mode', [['standard', 'Repeat'], ['slow', 'Repeat slowly'], ['single', 'One step per press']]),
+        nums('repeat_delay', 'Delay before repeat', [250, 350, 500, 750], ' ms'),
+        nums('repeat_interval', 'Repeat speed', [60, 90, 130, 200, 300], ' ms'),
+        pick('Control panel power button', 'power_action', [['menu', 'Power menu'], ['screen_off', 'Screen off'], ['tv_off', 'TV standby'], ['sleep', 'Sleep']])),
+      ...group('Buttons',
+        link('Change a button', captureButton, 'Press any remote button to give it single, double and triple press actions'),
+        Object.keys({ ...P.defaultMap, ...P.settings.button_map }).map(name => link(name.charAt(0).toUpperCase() + name.slice(1), () => mapButton(name), null,
+          actionName(P.settings.button_map[name]?.['1'] || P.defaultMap[name]?.['1'])))),
+    ];
+  }),
+  inputs: category('inputs', () => 'TV inputs', 'Switch and rename HDMI sources', async () => {
+    const r = await api('/api/inputs');
+    return (r.inputs || []).map(i => link(i.name, () => {
+      const save = patch => set('inputs', { ...P.settings.inputs, [i.address]: { name: P.settings.inputs[i.address]?.name || '', hidden: i.hidden, ...patch } });
+      menu(i.name, [{ label: 'Switch to this input', glyph: 'inputs', run: () => post('/api/inputs', { address: i.address }) },
+        { label: 'Rename', glyph: 'keyboard', run: async () => { const name = await ask('Input name', { value: i.name }); if (name !== null) save({ name }); } },
+        { label: i.hidden ? 'Show' : 'Hide', glyph: 'eyeOff', run: () => save({ hidden: !i.hidden }) }]);
+    }, i.port, i.hidden ? 'Hidden' : i.current ? 'PULSE' : ''));
+  }),
+  agent: category('chat', () => 'Agent', 'Assistant, voice and API keys', () => [
+    ...group('Assistant',
+      link('Talk to PULSE Agent', openAgent),
+      flag('Spoken replies', P.settings.agent.speak, () => agentSet({ speak: !P.settings.agent.speak })),
+      choice('Voice', P.settings.agent.voice, [['en-IN-PrabhatNeural', 'Prabhat (India)'], ['en-IN-NeerjaNeural', 'Neerja (India)'], ['en-US-AriaNeural', 'Aria (US)'], ['en-GB-RyanNeural', 'Ryan (UK)'], ['hi-IN-SwaraNeural', 'Swara (Hindi)']], v => agentSet({ voice: v })),
+      flag('Wake word “Pulse”', P.settings.agent.wake_word, () => agentSet({ wake_word: !P.settings.agent.wake_word }), 'Needs a USB microphone and requirements-voice.txt')),
+    ...group('API keys',
+      [['groq', 'Groq API key', 'AI answers and voice. console.groq.com'], ['tmdb', 'TMDB API key', 'Suggestions and where to watch. themoviedb.org'], ['youtube', 'YouTube API key', 'Videos in search. Google Cloud console']]
+        .map(([id, label, desc]) => text(label, '', async v => { await post('/api/keys', { [`${id}_key`]: v }); await refresh(); setTimeout(loadRails, 300); }, { password: true, set: P.keys[id], desc }))),
+    ...group('Advanced',
+      text('AI model', P.settings.agent.model, v => v && agentSet({ model: v })),
+      text('Vision model', P.settings.agent.vision_model, v => agentSet({ vision_model: v }), { desc: 'Empty chooses one automatically' })),
+  ]),
+  network: category('wifi', () => 'Network', 'Connection and Wi-Fi', async () => {
+    const r = await api('/api/wifi');
+    if (!r.ok) return [];
+    const wired = r.status.connections.some(c => c.type !== '802-11-wireless');
+    return [
+      ...group('Status',
+        info('IP address', r.status.ip || 'Offline'), r.status.connections.map(c => info(c.name, 'Connected', c.type)),
+        flag('Wi-Fi', r.status.enabled, () => {
+          if (r.status.enabled && !wired) return toast('Wi-Fi is your only connection, so it stays on');
+          post('/api/wifi', { enabled: !r.status.enabled }).then(renderSettings);
+        })),
+      ...group('Networks', r.networks.map(n => button(n.ssid, async () => {
+        const password = n.secure && !n.active ? await ask(`Password for ${n.ssid}`, { password: true }) : '';
+        if (password === null) return;
+        toast('Connecting…');
+        const c = await post('/api/wifi', { ssid: n.ssid, password });
+        if (c.ok) { toast('Connected'); renderSettings(); }
+      }, n.secure ? 'Secured' : 'Open', n.active ? 'Connected' : `${n.signal}%`))),
+    ];
+  }),
+  bluetooth: category('bluetooth', () => 'Bluetooth', 'Speakers, headphones and controllers', async scan => {
+    const r = await api(`/api/bluetooth${scan === true ? '?scan=1' : ''}`);
+    if (!r.ok) return [];
+    const act = body => post('/api/bluetooth', body).then(renderSettings);
+    return [
+      flag('Bluetooth', r.powered, () => act({ powered: !r.powered })),
+      button('Search for devices', () => { toast('Searching for 8 seconds…'); renderSettings(true); }),
+      ...group('Devices', r.devices.map(d => link(d.name, () => menu(d.name, [d.connected ? { label: 'Disconnect', glyph: 'close', run: () => act({ mac: d.mac, action: 'disconnect' }) }
+        : { label: 'Pair and connect', glyph: 'bluetooth', run: async () => { await post('/api/bluetooth', { mac: d.mac, action: 'pair' }); await post('/api/bluetooth', { mac: d.mac, action: 'trust' }); act({ mac: d.mac, action: 'connect' }); } },
+      { label: 'Forget', glyph: 'trash', run: () => act({ mac: d.mac, action: 'remove' }) }]), d.mac, d.connected ? 'Connected' : ''))),
+    ];
+  }),
+  sound: category('volume', () => 'Sound', 'Volume and output device', async () => {
+    const r = await api('/api/system');
+    if (!r.ok) return [];
+    const vol = body => post('/api/volume', body).then(renderSettings);
+    return [
+      ...group('Volume', button('Volume up', () => vol({ delta: 5 }), null, `${r.volume.level}%`), button('Volume down', () => vol({ delta: -5 })),
+        flag('Mute', r.volume.muted, () => vol({ mute: 'toggle' }))),
+      ...group('Output', r.audio.map(o => button(o.name, () => post('/api/audio', { id: o.id }).then(renderSettings), null, o.default ? 'Selected' : ''))),
+    ];
+  }),
+  profiles: category('user', () => t('profiles'), 'Separate layouts and history', () => [link('Manage profiles', openProfiles)]),
+  phone: category('phone', () => 'Phone remote', 'Control PULSE from your phone', async () => {
+    const r = await api('/api/devices');
+    return [link('Pair a phone', openPairing, 'Shows a code and QR for the PULSE app'),
+      ...group('Paired phones', (r.devices || []).map(d => button(d.name, () => confirmDialog(`Remove ${d.name}?`, 'It must pair again to control the TV.', 'Remove', () => api(`/api/devices/${d.id}`, { method: 'DELETE' }).then(renderSettings)), `Paired ${new Date(d.paired * 1000).toLocaleDateString()}`, 'Remove')))];
+  }),
+  updates: category('download', () => t('updates'), 'Raspberry Pi and PULSE', async () => {
+    const r = await api('/api/updates');
+    if (!r.ok) return [];
+    return [
+      button('Check for updates', async () => { await post('/api/updates/check'); toast('Checking…'); setTimeout(renderSettings, 12000); }, r.error || (r.checked ? `Last checked ${new Date(r.checked * 1000).toLocaleString()}` : ''), r.checking ? 'Checking…' : ''),
+      link('System packages', () => showUpdatePrompt(r, true), r.helper ? '' : 'Run ./install.sh once to enable installing', `${r.packages.length} available`),
+      button('PULSE app', () => r.app.behind ? confirmDialog('Update PULSE?', r.app.log.join(' · '), t('update'), () => { post('/api/updates/app'); toast('Updating PULSE; it restarts when finished.'); }) : toast(r.app.error || 'PULSE is up to date'), r.app.error, r.app.behind ? `${r.app.behind} new` : 'Up to date'),
+      toggle('Check automatically', 'update_check'),
+      r.reboot_required && button('Restart to finish updating', () => post('/api/power', { action: 'restart' })),
+    ].filter(Boolean);
+  }),
+  system: category('cpu', () => 'System', 'Health, backup and setup', async () => {
+    const r = await api('/api/system');
+    return [
+      ...group('Health', info('Temperature', `${r.temperature} °C`), info('Memory', `${(r.memory.used / 2 ** 30).toFixed(1)} of ${(r.memory.total / 2 ** 30).toFixed(1)} GB`),
+        link('Recent apps and memory', () => post('/api/action', { action: 'recents' })),
+        button('Run system integrity check', async () => { await post('/api/integrity/start'); showIntegrity(); })),
+      ...group('Backup', button('Back up settings', async () => { const b = await post('/api/backup'); if (b.ok) toast(`Saved to ${b.path}`); }, 'Writes to Downloads. API keys are not included.'),
+        button('Restore from backup', () => confirmDialog('Restore settings?', 'Replaces apps, layout and settings with pulse-settings.json from Downloads.', 'Restore', async () => { const x = await post('/api/restore'); if (x.ok) { toast('Restored'); refresh(); } }))),
+      ...group('Setup', link('Run setup assistant again', openSetup)),
+    ];
+  }),
+  about: category('info', () => t('about'), 'Version and credits', () => [info('PULSE TV Launcher', `v${P.version}`, 'For Raspberry Pi, powered by ONIX'),
+    info('Created by', 'Soham Penkar', 'github.com/PenkarSoham/PULSE-TV-Launcher · Apache License 2.0'),
+    info('Inspired by', 'tvOS Launcher', 'Feature ideas from techgenius1/tvOS-Launcher (Apache-2.0)'),
+    info('Data', '', 'TMDB, Cinemeta, Open-Meteo, MET Norway, wttr.in, Aladhan, ESPN, Google News'),
+    info('Design', '', 'Inter typeface (OFL). Icon shapes follow Lucide (ISC).'),
+    info('Trademarks', '', 'App names and logos belong to their owners.')]),
+};
+
+async function chooseWallpapers(folderMode) {
+  const r = await api('/api/library');
+  if (!r.ok) return;
+  if (folderMode) {
+    const folders = [...new Set(r.files.map(f => f.folder))];
+    return menu('Choose folder', folders.length ? folders.map(f => ({ label: f, on: f === P.settings.wallpaper.folder, run: () => paper({ folder: f, mode: 'folder' }) })) : [{ label: 'No pictures found', desc: r.roots.join(', ') }]);
+  }
+  const selected = new Set(P.settings.wallpaper.files);
+  const list = h('div', { class: 'scroll' });
+  r.files.forEach(f => {
+    const mark = icon('check', 'tick');
+    mark.style.visibility = selected.has(f.path) ? '' : 'hidden';
+    list.append(focusable({ class: 'item', onclick: () => { selected.has(f.path) ? selected.delete(f.path) : selected.add(f.path); mark.style.visibility = selected.has(f.path) ? '' : 'hidden'; } },
+      h('img', { src: src(f.url), alt: '', loading: 'lazy' }), h('span', { class: 'main' }, f.name, h('small', {}, f.folder)), mark));
+  });
+  const layer = sheet('Choose pictures', r.files.length ? 'Pictures, Downloads, USB drives and phone uploads' : 'No pictures found. Upload some from the phone app.',
+    h('div', { class: 'scroll' }, list, h('div', { class: 'buttons' }, focusable({ class: 'btn primary', onclick: () => { ui.close(layer); paper({ files: [...selected], mode: selected.size ? 'custom' : 'scene' }); } }, t('done')))), { wide: true });
+}
+
+let settingsLayer = null;
+function openSettings(start = 'appearance') {
+  if (settingsLayer) return;
+  const side = h('aside', { class: 'scroll nav' });
+  const heading = h('h2'), about = h('p'), list = h('div', { class: 'scroll' });
+  const content = h('section', { class: 'pane' }, h('header', {}, heading, about), list);
+  const layer = { side, heading, about, list, nodes: [], cache: {}, shape: '', category: CATEGORIES[start] ? start : 'appearance' };
+  // Left and right move between the categories and their settings; up and down stay in one column.
+  const onMove = (dir, el) => {
+    const forward = document.documentElement.dir === 'rtl' ? 'left' : 'right';
+    const inSide = side.contains(el);
+    if (dir === 'up' || dir === 'down') {
+      const column = inSide ? [...side.children] : settingsLayer.nodes;
+      const next = column[column.indexOf(el) + (dir === 'down' ? 1 : -1)];
+      if (next) ui.focus(next);
+    } else if (inSide && dir === forward) {
+      if (settingsLayer.nodes.length) ui.focus(settingsLayer.nodes[0]);
+      else renderSettings().then(() => ui.focus(settingsLayer?.nodes[0]));
+    } else if (!inSide && dir !== forward) ui.focus($(`[data-category="${settingsLayer.category}"]`, side));
+    return true;
+  };
+  settingsLayer = Object.assign(ui.open(h('div', { class: 'full' }, h('h1', {}, t('settings')), h('div', { class: 'split' }, side, content)),
+    { cls: 'solid', onMove, onClose: () => { clearTimeout(settingsLayer?.timer); settingsLayer = null; } }), layer);
+  Object.entries(CATEGORIES).forEach(([id, c]) => side.append(focusable({
+    class: 'item', 'data-category': id, 'data-autofocus': id === settingsLayer.category,
+    onfocus: () => showCategory(id),
+    onclick: () => settingsLayer.nodes[0] && ui.focus(settingsLayer.nodes[0]),
+  }, icon(c.glyph), h('span', { class: 'main' }, c.title()))));
+  markCategory(settingsLayer);
+  ui.focusFirst();
+  renderSettings();
+}
+function markCategory(layer) {
+  $$('[data-category]', layer.side).forEach(e => {
+    e.classList.toggle('on', e.dataset.category === layer.category);
+    e.lastChild.textContent = CATEGORIES[e.dataset.category].title();
+  });
+  layer.heading.textContent = CATEGORIES[layer.category].title();
+  layer.about.textContent = CATEGORIES[layer.category].about;
+}
+/* Highlighting is instant. Settings that need the system are read once the remote rests. */
+function showCategory(id) {
+  const layer = settingsLayer;
+  if (!layer || layer.category === id) return;
+  layer.category = id;
+  renderPass++;
+  markCategory(layer);
+  clearTimeout(layer.timer);
+  if (CATEGORIES[id].rows.constructor.name !== 'AsyncFunction') return renderSettings();
+  const cached = layer.cache[id];
+  if (cached) drawRows(layer, id, cached);
+  else { layer.list.replaceChildren(h('p', { class: 'empty loading' }, 'Loading…')); layer.nodes = []; layer.shape = ''; }
+  layer.timer = setTimeout(renderSettings, 160);
+}
+function settingRow(row) {
+  const node = focusable({ class: `item ${row.static ? 'static' : ''}`, onclick: () => node.row.run?.() });
+  node.parts = { desc: h('small'), value: h('span', { class: 'value' }), toggle: 'switch' in row ? h('span', { class: 'switch', role: 'switch' }) : null };
+  node.append(h('span', { class: 'main' }, row.label, node.parts.desc), node.parts.value);
+  if (node.parts.toggle) node.append(node.parts.toggle);
+  if (row.more) node.append(icon('chevronRight', 'chevron'));
+  return node;
+}
+function fillRow(node, row) {
+  node.row = row;
+  for (const [part, value] of [[node.parts.desc, row.desc], [node.parts.value, row.value]]) {
+    part.textContent = value || '';
+    part.hidden = !value;
+  }
+  node.parts.toggle?.classList.toggle('on', row.switch);
+  node.parts.toggle?.setAttribute('aria-checked', row.switch);
+}
+function drawRows(layer, id, rows) {
+  const shape = JSON.stringify([id, rows.map(r => [r.group, r.label, 'switch' in r, !!r.static, !!r.more])]);
+  if (layer.shape !== shape) { // otherwise only the values are updated, so nothing flickers
+    const index = layer.nodes.indexOf(document.activeElement);
+    const scroll = layer.shown === id ? layer.list.scrollTop : 0;
+    const children = [];
+    let box, name;
+    layer.nodes = rows.map(row => {
+      if (!box || row.group !== name) {
+        name = row.group;
+        if (name) children.push(h('h3', {}, name));
+        children.push(box = h('div', { class: 'group' }));
+      }
+      const node = settingRow(row);
+      box.append(node);
+      return node;
+    });
+    rows.forEach((row, i) => fillRow(layer.nodes[i], row));
+    layer.list._glide = null;
+    layer.list.replaceChildren(...children);
+    layer.list.scrollTop = scroll;
+    layer.shape = shape;
+    layer.shown = id;
+    if (index >= 0 && ui.top === layer) ui.focus(layer.nodes[Math.min(index, rows.length - 1)], true);
+  } else rows.forEach((row, i) => fillRow(layer.nodes[i], row));
+}
+let renderPass = 0;
+async function renderSettings(argument) {
+  const layer = settingsLayer;
+  if (!layer) return;
+  const pass = ++renderPass, id = layer.category;
+  markCategory(layer);
+  const rows = await CATEGORIES[id].rows(argument === true);
+  if (pass !== renderPass || settingsLayer !== layer) return;
+  layer.cache[id] = rows;
+  drawRows(layer, id, rows);
+}
