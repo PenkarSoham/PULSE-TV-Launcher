@@ -50,3 +50,15 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+## Natural voices (downloaded on request, not included)
+
+The agent's offline voices run on [Piper](https://github.com/rhasspy/piper) (MIT licence, installed from `requirements.txt`). The voice
+models themselves are **not part of PULSE**: they are downloaded from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices)
+when you choose them in Settings, and each has its own licence, shown on its model card there.
+
+- Male, "Ryan" (`en_US-ryan-medium`): trained on RyanSpeech, **CC BY-NC-SA 4.0 (non-commercial use only)**.
+- Female, "Lessac" (`en_US-lessac-medium`): trained on the Blizzard 2013 Lessac data, under that dataset's own licence.
+
+Both are fine for a personal TV. If you build a product from PULSE, replace them with voices whose licence allows it.
+Online voices (Microsoft Edge, through the `edge-tts` package) are a separate, optional choice.

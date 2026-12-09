@@ -107,6 +107,8 @@ async function poll() {
       $('#status').textContent = r.media.playing ? `Playing ${r.media.title}` : r.on_home ? 'On Home' : r.media.title || 'Connected';
       for (const e of r.events) {
         if (e.kind === 'agent') chat(e.text, e.role);
+        if (e.kind === 'agent_state') agentState(e.state);
+        if (e.kind === 'picks') picksCard(e);
         if (['apps', 'history', 'settings'].includes(e.kind)) loadState();
       }
     } else if (r.offline) {
@@ -115,7 +117,7 @@ async function poll() {
     }
     if ($('#app').hidden) return;
   }
-  pollTimer = setTimeout(poll, 1500);
+  pollTimer = setTimeout(poll, agentBusy ? 500 : 1500);   // quicker while the agent is working, so the status keeps up
 }
 
 let loading = false;
@@ -127,6 +129,7 @@ async function loadState() {
   if (boot.ok) {
     $('#apps').replaceChildren(...boot.apps.filter(a => !a.hidden).map(appButton));
     $$('[data-setting]').forEach(s => { s.value = boot.settings[s.dataset.setting]; });
+    $$('[data-agent]').forEach(s => { s.value = String(boot.settings.agent?.[s.dataset.agent]); });
     $$('#keys-form input').forEach(i => { i.placeholder = boot.keys[i.name.replace('_key', '')] ? 'Saved' : 'Not set'; });
   }
   if (home.ok) $('#continue').replaceChildren(...(home.continue_watching.length ? home.continue_watching.map(c =>
@@ -167,6 +170,14 @@ $$('[data-key]').forEach(button => {
   const repeats = ['up', 'down', 'left', 'right'].includes(key);
   let timer = null;
   const stop = () => { clearTimeout(timer); timer = null; };
+  if (key === 'ok') {
+    // OK is pressed and released separately, so that holding it on the phone is a long press on the TV (app menus, Continue Watching).
+    let down = null;
+    button.addEventListener('pointerdown', () => { navigator.vibrate?.(12); down = api('/api/key', { body: { key, phase: 'down' }, quiet: true }); });
+    const up = () => { if (!down) return; const sent = down; down = null; sent.then(() => api('/api/key', { body: { key, phase: 'up' }, quiet: true })); };
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(e => button.addEventListener(e, up));
+    return;
+  }
   button.addEventListener('pointerdown', () => {
     send('/api/key', { key });
     if (!repeats) return;
@@ -248,12 +259,37 @@ form('#search-form', async () => {
   box.replaceChildren(el('h2', { textContent: 'Search inside' }), chips(r.quick), el('div', { className: 'card' }, ...rows));
 });
 $$('[data-setting]').forEach(s => s.addEventListener('change', () => send('/api/settings', { [s.dataset.setting]: s.value })));
+$$('[data-agent]').forEach(s => s.addEventListener('change', () => send('/api/settings', { agent: { [s.dataset.agent]: s.hasAttribute('data-bool') ? s.value === 'true' : s.value } })));
 
 /* ---------- agent and voice ---------- */
 function chat(text, who) {
   const box = $('#chat');
   box.append(el('div', { className: who, textContent: text }));
   while (box.children.length > 60) box.firstChild.remove();
+  box.scrollTop = box.scrollHeight;
+}
+/* What the agent is doing, and the titles it found for a description ("a good family movie"). */
+let agentBusy = false;
+function agentState(state) {
+  agentBusy = state !== 'idle';
+  const line = $('#agent-state');
+  line.hidden = !agentBusy;
+  line.dataset.state = state;
+  $('span', line).textContent = { listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…' }[state] || '';
+}
+function picksCard(e) {
+  const box = $('#chat');
+  const strip = el('section', { className: 'picks' }, el('strong', { textContent: e.heading }));
+  const row = el('span', { className: 'strip' });
+  for (const item of e.items) {
+    const link = item.links.find(l => l.available) || item.links[0];
+    const poster = el('img', { alt: '', loading: 'lazy' });
+    if (item.poster) poster.src = item.poster;
+    row.append(el('button', { type: 'button', onclick: () => link ? send('/api/launch', { app: link.app, url: link.url }) : send('/api/agent', { text: `search for ${item.title}` }) },
+      poster, el('small', { textContent: item.title })));
+  }
+  strip.append(row);
+  box.append(strip);
   box.scrollTop = box.scrollHeight;
 }
 form('#agent-form', () => { const input = $('#ask'); const text = input.value.trim(); if (!text) return; input.value = ''; send('/api/agent', { text }); });
@@ -269,9 +305,15 @@ $('#mic').addEventListener('click', async () => {
   const chunks = [];
   recorder = new MediaRecorder(stream);
   const limit = setTimeout(() => recorder?.stop(), 15000);
+  // While you talk, PULSE stops speaking and the TV glows. The TV forgets it after 20 s, so a lost phone cannot leave it stuck.
+  const listening = on => api('/api/agent/listening', { body: { on, ttl: 20 }, quiet: true });
+  listening(true);
+  const beat = setInterval(() => listening(true), 8000);
   recorder.ondataavailable = e => chunks.push(e.data);
   recorder.onstop = async () => {
     clearTimeout(limit);
+    clearInterval(beat);
+    listening(false);
     stream.getTracks().forEach(t => t.stop());
     const type = recorder.mimeType;
     recorder = null;
@@ -285,6 +327,19 @@ $('#mic').addEventListener('click', async () => {
   recorder.start();
   button.classList.add('recording');
   prompt('Listening. Tap the microphone to send');
+});
+
+/* ---------- add-ons: the file waits on the TV until someone confirms it there ---------- */
+$('#addon-button').addEventListener('click', () => $('#addon-file').click());
+$('#addon-file').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const data = new FormData();
+  data.append('file', file);
+  toast('Sending to the TV…');
+  const r = await api('/api/addons/upload', { body: data, timeout: 120000 });
+  e.target.value = '';
+  if (r.ok) toast(`Look at the TV to finish installing ${r.manifest.name}`);
 });
 
 /* ---------- cast and snapshot ---------- */

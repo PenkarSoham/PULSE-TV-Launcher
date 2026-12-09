@@ -11,11 +11,13 @@ async function dictate() {
   recorder.ondataavailable = e => chunks.push(e.data);
   const done = new Promise(resolve => { recorder.onstop = resolve; });
   recorder.start();
+  post('/api/agent/listening', { on: true, ttl: 12 });   // the agent stops talking and the screen glows
   toast('Listening for 5 seconds…');
   await new Promise(r => setTimeout(r, 5000));
   recorder.stop();
   await done;
   stream.getTracks().forEach(track => track.stop());
+  post('/api/agent/listening', { on: false });
   const form = new FormData();
   form.append('audio', new Blob(chunks), 'speech.webm');
   const r = await api('/api/transcribe', { body: form });
@@ -233,6 +235,69 @@ function openAgent() {
   ui.focus($('.chips [data-f]', layer.el), true);
 }
 
+/* ---------- picks: titles the agent found for a description ---------- */
+async function openPicks() {
+  const r = await api('/api/agent/picks');
+  if (!r.ok || !r.items.length) return toast('No picks yet. Try: “Find me a good family movie”.');
+  ui.open(h('div', { class: 'full' }, h('h1', {}, r.heading || 'Picks'), h('p', {}, `For “${r.query}”`),
+    h('div', { class: 'results' }, row(r.items.map(m => posterCard(m))))), { cls: 'solid' });
+  ui.focus($('.card', ui.top.el), true);
+}
+
+/* ---------- natural voices ---------- */
+function voiceRows() {
+  const v = P.voices;
+  if (!v) return [];
+  if (!v.engine) return [info('Natural voice engine', 'Not installed', 'Run: .venv/bin/pip install piper-tts, then restart PULSE')];
+  const names = { male: 'Male voice (Ryan)', female: 'Female voice (Lessac)' };
+  return Object.entries(v.voices).map(([gender, x]) => {
+    const busy = v.download.gender === gender && v.download.total > 1 && v.download.done < v.download.total && !v.download.error;
+    if (x.installed) return info(names[gender], 'Ready');
+    return button(busy ? `Downloading ${x.person}… ${Math.round(100 * v.download.done / v.download.total)}%` : `Download ${names[gender]}`,
+      () => post('/api/voice/download', { gender }).then(r => toast(r.ok ? 'Downloading, about 60 MB…' : r.error || 'Could not start')), 'About 60 MB, once');
+  });
+}
+
+/* ---------- add-ons ---------- */
+function restartPrompt(what) {
+  confirmDialog('Restart PULSE?', `${what}. PULSE has to restart to load add-ons. It takes about half a minute.`, 'Restart now', () => post('/api/restart-pulse'));
+}
+function offerAddon(token, m, requirements = []) {
+  if (ui.stack.some(l => l.addonOffer)) return;
+  const note = (text, cls) => text ? h('p', { class: cls }, text) : null;
+  const layer = sheet(`Install “${m.name}”?`, `Version ${m.version}`, h('div', {},
+    note(m.description),
+    note(m.capabilities.length ? `It can: ${m.capabilities.map(c => c.replace(/_/g, ' ')).join(', ')}.` : ''),
+    note(requirements.length ? `It installs these Python packages: ${requirements.join(', ')}.` : ''),
+    note('An add-on is a program that runs on this TV box with the same access as PULSE. Install add-ons only from people you trust.', 'warn'),
+    h('div', { class: 'buttons' },
+      focusable({ class: 'btn', 'data-autofocus': true, onclick: () => ui.close(layer) }, t('cancel')),
+      focusable({ class: 'btn', onclick: async () => {
+        ui.close(layer);
+        toast('Installing…');
+        const r = await post('/api/addons/install', { token });
+        if (!r.ok) return toast(r.error || 'Could not install');
+        restartPrompt(`${m.name} is installed`);
+      } }, 'Install'))), { addonOffer: true });
+}
+async function pickAddonFile() {
+  const r = await api('/api/addons/packages');
+  if (!r.ok || !r.packages.length) return toast('No .pulseaddon files found in Downloads or on a USB stick. You can also send one from the phone app.');
+  menu('Choose an add-on', r.packages.map(p => ({ label: p.name, glyph: 'apps', run: async () => {
+    const i = await post('/api/addons/inspect', { path: p.path });
+    if (!i.ok) return toast(i.error || 'That file cannot be used');
+    offerAddon(i.token, i.manifest, i.requirements);
+  } })));
+}
+function addonMenu(a) {
+  const change = async action => { const r = await post(`/api/addons/${a.id}`, { action }); if (r.ok) { await refresh(); restartPrompt(`${a.name} was changed`); } else toast(r.error); };
+  menu(a.name, [
+    { label: 'Open', glyph: 'play', run: () => launch(a.id) },
+    { label: a.enabled ? 'Turn off' : 'Turn on', glyph: 'power', run: () => change(a.enabled ? 'disable' : 'enable') },
+    { label: 'Remove', glyph: 'trash', run: () => confirmDialog(`Remove ${a.name}?`, 'Its saved data stays on the TV box.', 'Remove', () => change('remove')) },
+  ], a.description);
+}
+
 /* ---------- settings ---------- */
 const saveSettings = async patch => { const r = await post('/api/settings', patch); if (r.ok) { P.settings = r.settings; onSettings(); } };
 const set = (key, value) => saveSettings({ [key]: value });
@@ -308,6 +373,10 @@ const CATEGORIES = {
       text('Subreddits', w.subreddits.join(', '), v => paper({ subreddits: v.split(',').map(s => s.trim()).filter(Boolean) })),
       choice('Change every', w.interval, [1, 2, 3, 5, 10, 15, 20, 25, 30, 60].map(v => [v, `${v} min`]), v => paper({ interval: v })),
       button('Next wallpaper', () => post('/api/wallpaper/next').then(loadWallpaper))),
+    ...group('Ambient mode',
+      choice('Background', P.settings.ambient.style, [['dynamic', 'Dynamic mix'], ['wallpapers', 'My wallpapers'], ['scenes', 'Scenes'], ['aurora', 'Aurora (colour that follows the time of day)']],
+        v => set('ambient', { ...P.settings.ambient, style: v }), 'Dynamic mix fades between aurora colours, scenes and your wallpapers'),
+      choice('Change every', P.settings.ambient.interval, [10, 20, 30, 60, 120].map(v => [v, `${v} seconds`]), v => set('ambient', { ...P.settings.ambient, interval: v }))),
     ...group('Screensaver and power',
       toggle('Screensaver', 'screensaver'),
       nums('idle_minutes', 'Start screensaver after', [1, 2, 5, 10, 20, 30], ' min'),
@@ -372,8 +441,16 @@ const CATEGORIES = {
     ...group('Assistant',
       link('Talk to PULSE Agent', openAgent),
       flag('Spoken replies', P.settings.agent.speak, () => agentSet({ speak: !P.settings.agent.speak })),
-      choice('Voice', P.settings.agent.voice, [['en-IN-PrabhatNeural', 'Prabhat (India)'], ['en-IN-NeerjaNeural', 'Neerja (India)'], ['en-US-AriaNeural', 'Aria (US)'], ['en-GB-RyanNeural', 'Ryan (UK)'], ['hi-IN-SwaraNeural', 'Swara (Hindi)']], v => agentSet({ voice: v })),
+      flag('Show replies on screen', P.settings.agent.captions, () => agentSet({ captions: !P.settings.agent.captions }), 'The reply appears at the bottom of the screen'),
+      choice('Light thickness', P.settings.agent.effect_size, [[20, 'Very thin'], [30, 'Thin'], [40, 'Medium (about 2 cm)'], [60, 'Thick'], [90, 'Very thick']], v => agentSet({ effect_size: v })),
+      flag('Listening and speaking light', P.settings.agent.effects, () => agentSet({ effects: !P.settings.agent.effects }), 'Light around the screen edges: blue while listening, a moving glow while thinking, soft white light while speaking'),
       flag('Wake word “Pulse”', P.settings.agent.wake_word, () => agentSet({ wake_word: !P.settings.agent.wake_word }), 'Needs a USB microphone and requirements-voice.txt')),
+    ...group('Voice',
+      choice('Voice', P.settings.agent.voice_gender, [['male', 'Male'], ['female', 'Female']], v => agentSet({ voice_gender: v }), 'Natural voices run on this TV box and need no internet'),
+      choice('Voice type', P.settings.agent.voice_engine, [['natural', 'Natural (offline)'], ['online', 'Online (Microsoft)']], v => agentSet({ voice_engine: v }), 'If a natural voice is missing, the online voice is used'),
+      button('Hear this voice', () => post('/api/voice/test').then(r => { if (!r.ok) toast(r.error || 'Could not speak'); })),
+      voiceRows(),
+      choice('Online voice', P.settings.agent.voice, [['en-IN-PrabhatNeural', 'Prabhat (India)'], ['en-IN-NeerjaNeural', 'Neerja (India)'], ['en-US-AriaNeural', 'Aria (US)'], ['en-GB-RyanNeural', 'Ryan (UK)'], ['hi-IN-SwaraNeural', 'Swara (Hindi)']], v => agentSet({ voice: v }), 'Used when the voice type is Online')),
     ...group('API keys',
       [['groq', 'Groq API key', 'AI answers and voice. console.groq.com'], ['tmdb', 'TMDB API key', 'Suggestions and where to watch. themoviedb.org'], ['youtube', 'YouTube API key', 'Videos in search. Google Cloud console']]
         .map(([id, label, desc]) => text(label, '', async v => { await post('/api/keys', { [`${id}_key`]: v }); await refresh(); setTimeout(loadRails, 300); }, { password: true, set: P.keys[id], desc }))),
@@ -381,6 +458,17 @@ const CATEGORIES = {
       text('AI model', P.settings.agent.model, v => v && agentSet({ model: v })),
       text('Vision model', P.settings.agent.vision_model, v => agentSet({ vision_model: v }), { desc: 'Empty chooses one automatically' })),
   ]),
+  addons: category('apps', () => 'Add-ons', 'Apps made by other people', async () => {
+    const r = await api('/api/addons');
+    const list = r.ok ? r.addons : [];
+    return [
+      ...group('Installed', list.length ? list.map(a => link(a.name, () => addonMenu(a), a.error || a.description, a.error ? 'Problem' : !a.enabled ? 'Off' : a.running ? 'On' : 'Restart needed'))
+        : [info('Nothing installed', '', 'Add-ons appear on Home like any other app')]),
+      ...group('Install',
+        link('Install from a file', pickAddonFile, 'Looks in Downloads, on USB sticks, and for files sent from the phone app'),
+        info('Safety', '', 'An add-on is a program that runs on this TV box. Install only add-ons from people you trust.')),
+    ];
+  }),
   network: category('wifi', () => 'Network', 'Connection and Wi-Fi', async () => {
     const r = await api('/api/wifi');
     if (!r.ok) return [];

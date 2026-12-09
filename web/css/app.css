@@ -295,3 +295,21 @@ button.item:focus .switch:not(.on) { background: #a9afbd; }
 [dir="rtl"] .progressbar i { transform-origin: right; }
 [dir="rtl"] .chevron { transform: scaleX(-1); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ---------- ambient mode backgrounds (see js/ambient.js) ---------- */
+.amb-stage { position: absolute; inset: 0; overflow: hidden; background: #000; }
+.amb-slide { position: absolute; inset: 0; overflow: hidden; opacity: 0; transition: opacity 2.8s ease; }
+.amb-slide.on { opacity: 1; }
+.amb-img { position: absolute; inset: -3%; background-size: cover; background-position: center; will-change: transform; }
+.amb-blob { position: absolute; width: 75vmax; height: 75vmax; border-radius: 50%; will-change: transform; }
+.amb-blob.b1 { animation: amb-d1 19s ease-in-out infinite alternate; }
+.amb-blob.b2 { animation: amb-d2 25s ease-in-out infinite alternate; }
+.amb-blob.b3 { animation: amb-d3 31s ease-in-out infinite alternate; }
+@keyframes amb-d1 { to { transform: translate3d(20vw, 12vh, 0) scale(1.25); } }
+@keyframes amb-d2 { to { transform: translate3d(-18vw, 16vh, 0) scale(.85); } }
+@keyframes amb-d3 { to { transform: translate3d(10vw, -18vh, 0) scale(1.3); } }
+@keyframes amb-kb0 { from { transform: scale(1.02); } to { transform: scale(1.16) translate3d(-2%, -1.5%, 0); } }
+@keyframes amb-kb1 { from { transform: scale(1.16) translate3d(2%, 1%, 0); } to { transform: scale(1.02); } }
+@keyframes amb-kb2 { from { transform: scale(1.04) translate3d(-2%, 1.5%, 0); } to { transform: scale(1.15) translate3d(2%, -1%, 0); } }
+@keyframes amb-kb3 { from { transform: scale(1.15) translate3d(1.5%, -1.5%, 0); } to { transform: scale(1.03) translate3d(-1.5%, 1%, 0); } }
+.sheet p.warn { color: var(--warn); }

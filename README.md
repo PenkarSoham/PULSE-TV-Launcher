@@ -136,6 +136,38 @@ Keep the keystore private and backed up.
 
 **Pairing:** on the TV choose **Settings > Phone remote > Pair a phone** and enter the address and code.
 
+## What the phone app adds in 2.1
+
+Hold OK for a long press (app menus, Continue Watching options); the microphone pauses PULSE's voice while you talk; the Agent tab shows
+Listening / Thinking / Speaking and the titles the agent found as posters you can tap; Settings has the voice (male or female), captions and
+the listening light; and **Settings → Add-ons → Send an add-on to the TV**. The Android app carries its own copy of the screen, so it needs the
+new build (version 2.1.0). The same remote in a phone browser at `http://<TV address>:5000/remote/` always matches the TV.
+
+## Voice, listening light and captions
+
+- **Natural voices.** The agent speaks with an offline neural voice (Piper), male or female, chosen in **Settings → Agent → Voice**. A voice
+  that is missing can be downloaded there (about 60 MB each). If it is not available, the online or the robot voice takes over. See
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the voice licences (the male voice is non-commercial).
+- **It stops when you talk.** While you speak into the phone app, the TV microphone or the wake word, PULSE pauses its voice and carries
+  on once you have finished. A phone that disappears cannot leave it silent: the pause lapses after 20 seconds.
+- **Edge light.** A thin light runs round the screen edges: blue while it listens, a violet chase while it thinks, soft white while it
+  speaks. It also shows over YouTube, Netflix and other apps. Thickness and on/off are in Settings → Agent (about 2 cm by default).
+- **Captions.** The reply appears at the bottom of the screen, with the sentence being spoken highlighted.
+
+### Smart search
+
+"Find me a good family friendly movie" is a description, not a title, so PULSE does not search those words. With a Groq key the model
+suggests real titles and each one is checked against TMDB or Cinemeta before it is shown, so nothing invented appears. Without a key,
+genres and age hints are read from the words and the best-rated matches from the catalogue are shown. A real title such as
+"search for Interstellar" is still searched exactly as written.
+
+## Add-ons
+
+Other people's apps can be installed as `.pulseaddon` files and appear on Home like any other app. See [docs/ADDONS.md](docs/ADDONS.md)
+for the format. Install from **Settings → Add-ons** (files in Downloads, on a USB stick, or sent from the phone app), or in a terminal with
+`.venv/bin/python -m pulseos.addons install my.pulseaddon`. **An add-on is a program that runs with PULSE's rights: install only ones
+you trust.** Installing always asks on the TV first.
+
 ## Agent examples
 
 "open netflix" · "search for Dune on Prime Video" · "play lofi on YouTube" · "volume 30" · "forward 2 minutes" · "sleep timer 45 minutes" · "turn off the TV" · "remind me to stretch in 20 minutes" · "remember that I like cricket" · "movie time" · "good night" · "what's on the screen?" · "shut down" (asks first)

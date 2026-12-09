@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 from flask import Flask, Response, abort, g, jsonify, request, send_file, send_from_directory
 from werkzeug.utils import secure_filename
 
-from . import __version__, actions, content, core, security, services, system, wallpapers, widgets
+from . import __version__, actions, addons, content, core, security, services, system, voice, wallpapers, widgets
 from .agent import LLMError, agent, wake
 from .browser import browser
 from .cec import bridge
@@ -29,6 +29,7 @@ hooks = {"ui_ready": lambda: None, "restart": lambda: None}
 
 PUBLIC = {"/api/ping", "/api/pair"}
 VIDEO = (".mp4", ".webm", ".mkv", ".mov")
+AMBIENT_STYLES = ("dynamic", "wallpapers", "scenes", "aurora")
 ENUMS = {"appearance": ("scenes", "classic"), "scene": tuple(wallpapers.SCENES), "clock_style": ("duo", "rounded", "tall"),
          "clock_size": ("big", "small"), "clock_align": ("auto", "left", "center", "right"),
          "navigation_mode": ("spatial", "air_mouse"), "volume_mode": ("standard", "slow", "single"),
@@ -61,6 +62,17 @@ def clean_settings(patch):
         if key == "agent":
             current = core.settings.get()["agent"]
             value = {**current, **{k: v for k, v in value.items() if k in current and type(v) is type(current[k])}}
+        if key == "agent":
+            if value.get("voice_gender") not in ("male", "female"):
+                value["voice_gender"] = "male"
+            if value.get("voice_engine") not in ("natural", "online"):
+                value["voice_engine"] = "natural"
+            value["effect_size"] = max(10, min(120, value.get("effect_size", 40)))
+        if key == "ambient":
+            value = {**core.settings.get()["ambient"], **value}
+            if value.get("style") not in AMBIENT_STYLES or not isinstance(value.get("interval"), int) or isinstance(value["interval"], bool):
+                continue
+            value["interval"] = max(5, min(120, value["interval"]))
         if key == "location":
             try:
                 value = {"name": str(value["name"])[:60], "lat": float(value["lat"]), "lon": float(value["lon"]),
@@ -125,6 +137,9 @@ def guard_request():
     if request.method == "OPTIONS":
         return Response(status=204)
     protected = path.startswith(("/api/", "/media/")) and path not in PUBLIC
+    if path.startswith("/addon/") and not security.is_loopback(request.remote_addr or ""):
+        # An add-on is code on this device: only the TV, or a phone that has been paired, may reach it.
+        protected = True
     if protected:
         token = request.headers.get("X-Pulse-Token", "")
         if not token and request.method == "GET":
@@ -143,7 +158,8 @@ def headers(response):
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
         response.headers["Vary"] = "Origin"
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
+    if not (request.path.startswith("/addon/") and response.headers.get("X-Frame-Options")):
+        response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     if request.path.startswith("/api/") or request.path == "/":
         response.headers["Cache-Control"] = "no-store"
@@ -223,7 +239,8 @@ def bootstrap():
     s = core.settings.get()
     return ok(version=__version__, role=g.role, settings=s, apps=core.visible_apps(), profiles=core.profiles.get(),
               keys={k: bool(core.api_key(k)) for k in ("groq", "tmdb", "youtube")},
-              integrity={**check.status(), "pending": guard.pending()}, updates=updates.status(),
+              integrity={**check.status(), "pending": guard.pending()}, updates=updates.status(), voices=voice.status(),
+              addons=addons.listing(),
               actions=ACTIONS, default_map=DEFAULT_MAP, ambient=actions.state["ambient"], seq=events.seq)
 
 
@@ -243,6 +260,10 @@ def save_settings():
     if "navigation_mode" in patch:
         from .remote_input import mouse
         mouse.hide()
+    if "agent" in patch:
+        chosen = core.settings.get()["agent"]
+        if chosen["voice_engine"] == "natural":
+            core.spawn(voice.warm, chosen["voice_gender"], name="voice-warm")   # the first word should not wait for the model
     events.push("settings")
     return ok(settings=core.settings.get())
 
@@ -457,6 +478,16 @@ def wallpaper():
     return ok(wallpaper=wallpapers.current())
 
 
+@app.get("/api/ambient/sources")
+def ambient_sources():
+    """Backgrounds ambient mode can fade between: the user's pictures, plus the built-in scenes."""
+    images = [p["url"] for p in wallpapers.library(limit=80)]
+    w = core.settings.get()["wallpaper"]
+    if w.get("mode") == "reddit":
+        images = wallpapers.reddit(w.get("subreddits", []))[:40] + images
+    return ok(images=images[:100], scenes=wallpapers.SCENES)
+
+
 @app.post("/api/wallpaper/next")
 def wallpaper_next():
     wallpapers.next_wallpaper()
@@ -512,7 +543,13 @@ def key():
     name = str(body().get("key", ""))
     if not re.fullmatch(r"[a-z0-9]{1,12}", name):
         return fail("Unknown key")
-    router.tap(name)
+    phase = body().get("phase")
+    if phase == "down":          # the phone's finger went down: a long press is possible
+        router.press(name)
+    elif phase == "up":
+        router.let_go(name)
+    else:
+        router.tap(name)
     return ok()
 
 
@@ -725,13 +762,56 @@ def agent_text():
     return ok(**agent.handle(str(data.get("text", "")), speak=bool(data.get("speak", True))))
 
 
+@app.post("/api/agent/listening")
+def agent_listening():
+    """A microphone started or stopped: hold the agent's voice while the user talks, and show the listening light."""
+    data = body()
+    try:
+        ttl = max(1, min(60, int(data.get("ttl") or 45)))
+    except (TypeError, ValueError):
+        ttl = 45
+    agent.set_listening(bool(data.get("on")), ttl)
+    return ok()
+
+
+@app.get("/api/agent/picks")
+def agent_picks():
+    return ok(heading=agent.picks.get("heading", ""), query=agent.picks.get("query", ""), items=agent.picks.get("items", []))
+
+
+@app.get("/api/voice")
+def voice_status():
+    return ok(**voice.status())
+
+
+@app.post("/api/voice/download")
+def voice_download():
+    gender = body().get("gender")
+    if gender not in voice.VOICES:
+        return fail("Unknown voice")
+    return ok(started=voice.download(gender))
+
+
+@app.post("/api/voice/test")
+def voice_test():
+    gender = core.settings.get()["agent"]["voice_gender"]
+    text = f"Hi, I am PULSE. This is my {'male' if gender == 'male' else 'female'} voice. How does it sound?"
+    agent.reply_sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", text) if x.strip()]
+    if not agent.speaker.say(text):
+        agent.reply_sentences = []
+        return fail("Spoken replies are off, or Do not disturb is on")
+    return ok()
+
+
 @app.post("/api/transcribe")
 def transcribe():
     f = request.files.get("audio")
     if not f:
         return fail("No audio")
+    agent.set_listening(False)
     try:
-        return ok(text=agent.transcribe(f.read(15_000_000)))
+        with agent.busy():
+            return ok(text=agent.transcribe(f.read(15_000_000)))
     except LLMError as e:
         return fail(str(e), 502)
 
@@ -743,13 +823,122 @@ def agent_voice():
         return fail("No audio")
     audio = f.read(15_000_000)
     ext = Path(f.filename or "").suffix.lower()
+    agent.set_listening(False)               # the user has finished talking
+    with agent.busy():                       # speech-to-text counts as thinking
+        try:
+            heard = agent.transcribe(audio, "speech" + (ext if ext in (".webm", ".ogg", ".mp4", ".m4a", ".wav") else ".webm"))
+        except LLMError as e:
+            return fail(str(e), 502)
+        if not heard:
+            return fail("I did not hear anything")
+        return ok(heard=heard, **agent.handle(heard))
+
+
+# ---------- add-ons ----------
+
+def _addon_package(path):
+    """A .pulseaddon file inside a folder the TV may read (Downloads, USB sticks, uploads)."""
     try:
-        heard = agent.transcribe(audio, "speech" + (ext if ext in (".webm", ".ogg", ".mp4", ".m4a", ".wav") else ".webm"))
-    except LLMError as e:
-        return fail(str(e), 502)
-    if not heard:
-        return fail("I did not hear anything")
-    return ok(heard=heard, **agent.handle(heard))
+        p = Path(path).resolve(strict=True)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if p.suffix.lower() != ".pulseaddon" or not p.is_file():
+        return None
+    return p if any(p.is_relative_to(r.resolve()) for r in wallpapers.roots()) else None
+
+
+@app.get("/api/addons")
+def addons_list():
+    return ok(addons=addons.listing())
+
+
+@app.get("/api/addons/packages")
+@local_only
+def addons_packages():
+    found = []
+    for root in wallpapers.roots():
+        for depth in ("*", "*/*"):
+            for p in root.glob(depth + ".pulseaddon"):
+                if p.is_file():
+                    found.append({"path": str(p), "name": p.name, "size": p.stat().st_size})
+    return ok(packages=found[:40])
+
+
+@app.post("/api/addons/upload")
+def addons_upload():
+    """A paired phone sends an add-on file. It only waits: installing is confirmed on the TV."""
+    f = request.files.get("file")
+    if not f or not (f.filename or "").lower().endswith(".pulseaddon"):
+        return fail("Choose a .pulseaddon file")
+    tmp = DATA / "uploads" / f"incoming-{uuid.uuid4().hex[:8]}.pulseaddon"
+    f.save(tmp)
+    try:
+        token, info = addons.stage(tmp)
+    except addons.AddonError as e:
+        return fail(str(e))
+    finally:
+        tmp.unlink(missing_ok=True)
+    events.push("addon_staged", token=token, manifest=info["manifest"], requirements=info["requirements"])
+    return ok(token=token, manifest=info["manifest"])
+
+
+@app.post("/api/addons/inspect")
+@local_only
+def addons_inspect():
+    path = _addon_package(body().get("path", ""))
+    if not path:
+        return fail("That file cannot be used")
+    try:
+        token, info = addons.stage(path)
+    except addons.AddonError as e:
+        return fail(str(e))
+    return ok(token=token, manifest=info["manifest"], requirements=info["requirements"], installed=info["installed"])
+
+
+@app.get("/api/addons/staged/<token>")
+@local_only
+def addons_staged(token):
+    entry = addons.staged(token)
+    if not entry:
+        return fail("This add-on is no longer waiting. Send it again.", 404)
+    return ok(manifest=entry[1], requirements=addons.inspect_package(entry[0])["requirements"])
+
+
+@app.post("/api/addons/install")
+@local_only
+def addons_install():
+    entry = addons.staged(str(body().get("token", "")))
+    if not entry:
+        return fail("This add-on is no longer waiting. Send it again.", 404)
+    try:
+        manifest = addons.install(entry[0])
+    except addons.AddonError as e:
+        return fail(str(e))
+    Path(entry[0]).unlink(missing_ok=True)
+    return ok(manifest=manifest, restart=True)
+
+
+@app.post("/api/addons/<addon_id>")
+@local_only
+def addons_edit(addon_id):
+    action = body().get("action")
+    if addon_id not in addons.installed_ids():
+        return fail("Unknown add-on", 404)
+    if action in ("enable", "disable"):
+        addons.set_enabled(addon_id, action == "enable")
+    elif action == "remove":
+        addons.remove(addon_id)
+    else:
+        return fail("Unknown action")
+    return ok(restart=True)
+
+
+@app.post("/api/restart-pulse")
+@local_only
+def restart_pulse():
+    """Restart PULSE itself (not the Pi), for example to load a new add-on."""
+    core.spawn(lambda: (time.sleep(0.8), hooks["restart"]()), name="restart-request")
+    return ok()
 
 
 # ---------- pairing, backup, UI ----------

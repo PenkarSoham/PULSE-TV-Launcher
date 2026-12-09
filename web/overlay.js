@@ -91,7 +91,7 @@ globalThis.__pulse = (() => {
       h = document.createElement('div');
       h.id = id;
       h.attachShadow({ mode: 'open' });
-      if (!sheet) { sheet = new CSSStyleSheet(); sheet.replaceSync(CSS); }
+      if (!sheet) { sheet = new CSSStyleSheet(); sheet.replaceSync(CSS + (globalThis.__pulseFxCss || '')); }
       h.shadowRoot.adoptedStyleSheets = [sheet];
     }
     h.style.cssText = css;
@@ -100,7 +100,7 @@ globalThis.__pulse = (() => {
     return h.shadowRoot;
   };
   const remove = id => document.getElementById(id)?.remove();
-  let toastTimer, volumeTimer, shown = null;
+  let toastTimer, volumeTimer, captionTimer, fxTimer, fxState = 'idle', shown = null;
 
   const label = item => el('div', 'label', item.label);
   function buildItem(item, style) {
@@ -188,6 +188,60 @@ globalThis.__pulse = (() => {
       root.replaceChildren(box);
       clearTimeout(volumeTimer);
       volumeTimer = setTimeout(() => remove('pulse-volume'), 1800);
+      return true;
+    },
+    /* Edge light while the agent listens, thinks or speaks (see css/agentfx.css). */
+    fx(state, size = 40) {
+      fxState = state;
+      clearTimeout(fxTimer);
+      if (state === 'idle') {
+        const existing = document.getElementById('pulse-fx');
+        const aura = existing && existing.shadowRoot.getElementById('aura');
+        if (aura) aura.dataset.state = 'idle';
+        fxTimer = setTimeout(() => { if (fxState === 'idle') remove('pulse-fx'); }, 700);
+        return true;
+      }
+      const root = host('pulse-fx', `position:fixed;inset:0;z-index:${Z};pointer-events:none`);
+      let aura = root.getElementById('aura');
+      if (!aura) {
+        aura = el('div');
+        aura.id = 'aura';
+        aura.dataset.state = 'idle';
+        for (const side of ['t', 'r', 'b', 'l']) { const edge = el('div', 'edge ' + side); edge.appendChild(el('i')); aura.appendChild(edge); }
+        root.replaceChildren(aura);
+        aura.getBoundingClientRect();           // let the fade-in start from "idle"
+      }
+      aura.style.setProperty('--t', `${size / 10.8}vmin`);   // size is pixels on a 1080p screen
+      aura.dataset.state = state;
+      return true;
+    },
+    /* The reply (or what was heard) at the bottom of the screen. */
+    caption(sentences, index, ttl, heard) {
+      clearTimeout(captionTimer);
+      if (!sentences.length && !heard) { remove('pulse-caption'); return true; }
+      const root = host('pulse-caption', `position:fixed;inset:0;z-index:${Z};pointer-events:none`);
+      let box = root.getElementById('caption');
+      if (!box) {
+        box = el('div');
+        box.id = 'caption';
+        root.replaceChildren(box);
+        box.getBoundingClientRect();
+      }
+      const plate = el('div', 'plate');
+      if (sentences.length) {
+        if (heard) plate.appendChild(el('small', '', `“${heard}”`));
+        const p = el('p');
+        sentences.forEach((s, i) => {
+          const span = el('span', index < 0 || i === index ? 'now' : i < index ? 'past' : '', s + ' ');
+          p.appendChild(span);
+        });
+        plate.appendChild(p);
+      } else {
+        plate.appendChild(el('p', 'heard', `“${heard}”`));
+      }
+      box.replaceChildren(plate);
+      box.classList.add('on');
+      captionTimer = setTimeout(() => { box.classList.remove('on'); setTimeout(() => remove('pulse-caption'), 450); }, Math.max(0.1, ttl) * 1000);
       return true;
     },
     cursor(x, y, clicked) {

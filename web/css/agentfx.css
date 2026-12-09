@@ -1,0 +1,72 @@
+/* Part of PULSE TV Launcher. Copyright 2026 Soham Penkar.
+   SPDX-License-Identifier: Apache-2.0 */
+/* PULSE Agent feedback: light around the edges of the screen while listening, thinking and speaking,
+   and the reply caption at the bottom. Shared by the launcher (index.html) and by the overlay drawn
+   over other apps (overlay.js), so every size is in vw/vmin and nothing depends on the page's font.
+   Only transform and opacity animate; filter and backdrop-filter are far too slow on the Pi. */
+
+#aura {
+  --t: 3.7vmin;       /* about 2 cm on a 43-inch TV (40 px at 1080p); Settings can change it */
+  --flow: linear-gradient(90deg, #2f7bff, #38c8ff, #2f7bff);
+  --flow-v: linear-gradient(180deg, #2f7bff, #38c8ff, #2f7bff);
+  --cool: linear-gradient(90deg, #7a5cff, #4f8cff, #7a5cff);
+  --cool-v: linear-gradient(180deg, #7a5cff, #4f8cff, #7a5cff);
+  --light: linear-gradient(90deg, #fff4dc, #d6e8ff, #fff4dc);
+  --light-v: linear-gradient(180deg, #fff4dc, #d6e8ff, #fff4dc);
+  position: fixed; inset: 0; z-index: 70; pointer-events: none; opacity: 0; transition: opacity .5s ease;
+}
+#aura[data-state="listening"], #aura[data-state="thinking"], #aura[data-state="speaking"] { opacity: 1; }
+
+/* Each edge is a strip that fades inwards; the colours slide along inside it. */
+#aura .edge { position: absolute; overflow: hidden; }
+#aura .edge i { position: absolute; display: block; background-repeat: repeat; will-change: transform; }
+#aura .t, #aura .b { left: 0; right: 0; height: var(--t); }
+#aura .l, #aura .r { top: 0; bottom: 0; width: var(--t); }
+#aura .t { top: 0; transform-origin: top; -webkit-mask-image: linear-gradient(180deg, #000, transparent); mask-image: linear-gradient(180deg, #000, transparent); }
+#aura .b { bottom: 0; transform-origin: bottom; -webkit-mask-image: linear-gradient(0deg, #000, transparent); mask-image: linear-gradient(0deg, #000, transparent); }
+#aura .l { left: 0; transform-origin: left; -webkit-mask-image: linear-gradient(90deg, #000, transparent); mask-image: linear-gradient(90deg, #000, transparent); }
+#aura .r { right: 0; transform-origin: right; -webkit-mask-image: linear-gradient(270deg, #000, transparent); mask-image: linear-gradient(270deg, #000, transparent); }
+#aura .t i, #aura .b i { top: 0; bottom: 0; left: 0; width: 300%; background-size: 33.3334% 100%; background-image: var(--flow); }
+#aura .l i, #aura .r i { left: 0; right: 0; top: 0; height: 300%; background-size: 100% 33.3334%; background-image: var(--flow-v); }
+
+@keyframes pfx-x { to { transform: translate3d(-33.3334%, 0, 0); } }
+@keyframes pfx-y { to { transform: translate3d(0, -33.3334%, 0); } }
+@keyframes pfx-breathe { 0%, 100% { opacity: .7; transform: scale(1); } 50% { opacity: 1; transform: scale(1.14); } }
+@keyframes pfx-chase { 0%, 62%, 100% { opacity: .16; } 16% { opacity: 1; } }
+@keyframes pfx-light { 0%, 100% { opacity: .3; } 30% { opacity: .85; } 52% { opacity: .5; } 74% { opacity: .8; } }
+
+/* Listening: a blue-cyan glow all the way round, pulsing like a breath. */
+#aura[data-state="listening"] .edge { animation: pfx-breathe 1.5s ease-in-out infinite; }
+#aura[data-state="listening"] .t i, #aura[data-state="listening"] .b i { animation: pfx-x 2.6s linear infinite; }
+#aura[data-state="listening"] .l i, #aura[data-state="listening"] .r i { animation: pfx-y 2.6s linear infinite; }
+
+/* Thinking: violet-blue with a bright segment that chases clockwise round the screen. */
+#aura[data-state="thinking"] .t i, #aura[data-state="thinking"] .b i { background-image: var(--cool); animation: pfx-x 5s linear infinite; }
+#aura[data-state="thinking"] .l i, #aura[data-state="thinking"] .r i { background-image: var(--cool-v); animation: pfx-y 5s linear infinite; }
+#aura[data-state="thinking"] .edge { animation: pfx-chase 1.6s linear infinite; }
+#aura[data-state="thinking"] .r { animation-delay: .4s; }
+#aura[data-state="thinking"] .b { animation-delay: .8s; }
+#aura[data-state="thinking"] .l { animation-delay: 1.2s; }
+
+/* Speaking: a soft, steady light instead of colour, strongest along the bottom where the words are. */
+#aura[data-state="speaking"] .t i, #aura[data-state="speaking"] .b i { background-image: var(--light); animation: pfx-x 9s linear infinite; }
+#aura[data-state="speaking"] .l i, #aura[data-state="speaking"] .r i { background-image: var(--light-v); animation: pfx-y 9s linear infinite; }
+#aura[data-state="speaking"] .edge { animation: pfx-light 2.3s ease-in-out infinite; }
+#aura[data-state="speaking"] .b { height: calc(var(--t) * 1.4); animation-duration: 1.9s; }
+#aura[data-state="speaking"] .l { animation-delay: .5s; }
+#aura[data-state="speaking"] .r { animation-delay: 1.1s; }
+
+/* Reply caption */
+#caption {
+  position: fixed; z-index: 71; left: 50%; bottom: 5.5vmin; width: min(62vw, 1400px); text-align: center; pointer-events: none;
+  opacity: 0; transform: translate3d(-50%, 2vmin, 0); transition: opacity .3s ease, transform .45s cubic-bezier(.22, .7, .25, 1);
+  font-family: Inter, Roboto, "Noto Sans", system-ui, sans-serif; color: #f4f6fb;
+}
+#caption.on { opacity: 1; transform: translate3d(-50%, 0, 0); }
+#caption .plate { display: inline-block; max-width: 100%; padding: 1.1vw 1.9vw 1.2vw; border-radius: 1.6vw; background: rgba(8, 10, 16, .78); box-shadow: 0 .6vw 2.6vw rgba(0, 0, 0, .5); }
+#caption small { display: block; margin-bottom: .35vw; font-size: 1.05vw; font-weight: 600; letter-spacing: .02em; color: #9aa5bd; }
+#caption p { font-size: 1.7vw; line-height: 1.45; font-weight: 560; text-shadow: 0 .1vw .5vw rgba(0, 0, 0, .8); }
+#caption p span { opacity: .5; transition: opacity .35s; }
+#caption p span.past { opacity: .72; }
+#caption p span.now { opacity: 1; }
+#caption p.heard { font-style: italic; font-weight: 450; opacity: .85; }

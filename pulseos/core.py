@@ -5,6 +5,7 @@ import copy
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ import time
 import uuid
 from collections import deque
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("PULSE_DATA", Path.home() / ".local/share/pulse")).expanduser()
@@ -112,7 +114,13 @@ class Store:
     def _merge(self, value):
         if isinstance(self.default, dict):
             merged = copy.deepcopy(self.default)
-            merged.update(value)
+            for key, val in value.items():
+                base = merged.get(key)
+                # Settings groups such as "agent" gain new keys over time; fill them in.
+                if isinstance(val, dict) and isinstance(base, dict) and base:
+                    merged[key] = {**base, **val}
+                else:
+                    merged[key] = val
             return merged
         return value
 
@@ -186,7 +194,13 @@ DEFAULT_SETTINGS = {
     "update_check": True,
     "update_snooze_until": 0,
     "agent": {"speak": True, "wake_word": False, "voice": "en-IN-PrabhatNeural",
+              "voice_engine": "natural",   # natural (offline Piper) | online (Microsoft)
+              "voice_gender": "male",      # male | female (natural voices)
+              "captions": True,            # show the reply at the bottom of the screen
+              "effects": True,             # edge light while listening, thinking and speaking
+              "effect_size": 40,           # its thickness in pixels on a 1080p screen (about 2 cm on a 43-inch TV)
               "model": "openai/gpt-oss-20b", "vision_model": "", "stt_model": "whisper-large-v3-turbo"},
+    "ambient": {"style": "dynamic", "interval": 20},   # dynamic | wallpapers | scenes | aurora
 }
 
 DEFAULT_APPS = [
@@ -299,6 +313,33 @@ def add_continue(entry):
         merged = {**old, **{k: v for k, v in entry.items() if v not in (None, "")}, "seen": int(time.time())}
         p["continue"] = ([merged] + [c for c in p["continue"] if c["key"] != entry["key"]])[:30]
     profiles.edit(fn)
+
+
+def report_addon_watch(addon_id, item):
+    """Let a mounted add-on publish what the user is watching into Continue Watching.
+
+    The item is untrusted: it is reduced to known fields, and only an http(s) address is kept as url.
+    """
+    if not isinstance(item, dict) or not re.fullmatch(r"[a-z0-9_-]{2,40}", str(addon_id)):
+        raise ValueError("bad add-on watch report")
+    text = lambda k, n=200: str(item.get(k) or "")[:n]
+    number = lambda k: max(0, int(item.get(k) or 0)) if str(item.get(k) or 0).lstrip("-").isdigit() else 0
+    ident = text("id") or text("video_id")
+    if not ident:
+        raise ValueError("item needs an id")
+    url = text("url", 600)
+    if urlparse(url).scheme not in ("http", "https"):
+        url = ""
+    title = text("title") or "Untitled"
+    if item.get("type") == "series" or text("episode_title"):
+        extra = " ".join(x for x in (text("season", 12), text("episode", 12)) if x)
+        title = " · ".join(x for x in (title, extra or text("episode_title")) if x)
+    poster = text("poster", 600)
+    add_continue({"key": f"addon:{addon_id}:{ident}", "app": str(addon_id), "title": title, "url": url,
+                  "image": poster if urlparse(poster).scheme in ("http", "https") or poster.startswith("/") else "",
+                  "position": number("position"), "duration": number("duration"), "addon": str(addon_id),
+                  "catalog": text("catalog", 40)})
+    events.push("history")
 
 
 # ---------- event bus (polled by the TV UI and the phone remote) ----------

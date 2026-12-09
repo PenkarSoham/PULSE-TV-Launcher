@@ -57,7 +57,7 @@ def main():
 
     from waitress import create_server
 
-    from pulseos import services, system
+    from pulseos import addons, services, system
     from pulseos.agent import wake
     from pulseos.api import app, hooks
     from pulseos.browser import browser
@@ -65,6 +65,7 @@ def main():
     from pulseos.integrity import check, guard
 
     core.migrate_legacy()
+    addons.load_all(app)   # blueprints must be mounted before the first request
 
     stop = threading.Event()
     outcome = {"code": 0}

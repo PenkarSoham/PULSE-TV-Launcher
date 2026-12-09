@@ -366,7 +366,7 @@ class AirMouse:
         if core.settings.get()["navigation_mode"] != "air_mouse":
             return False
         url = browser.url
-        return url.startswith("http") and not browser.on_home() and not actions.is_tv_url(url)
+        return url.startswith("http") and not browser.on_home() and not actions.passes_keys(url)
 
     def move(self, dx, dy):
         w, h = browser.viewport()
@@ -457,6 +457,22 @@ class Router:
                         self._dispatch(name, "repeat")
             wait = interval
 
+    def press(self, name):
+        """A finger went down on a phone button. It stays pressed, like a TV remote's, until let_go(name), so that
+        holding OK is a long press. If the release never arrives (the phone lost its connection) it ends by itself."""
+        with self.lock:
+            self.release()
+            actions.touch()
+            stop = threading.Event()
+            self.held = (name, stop)
+            self._dispatch(name, "down")
+            core.spawn(self._repeat, name, stop, name="repeat")
+
+    def let_go(self, name):
+        with self.lock:
+            if self.held and self.held[0] == name:
+                self.release()
+
     def tap(self, name):
         """A complete press from the phone remote."""
         with self.lock:
@@ -514,7 +530,7 @@ class Router:
                 mouse.click()
             return
         mouse.hide()
-        if name in DIRECTIONS and not browser.on_home() and not actions.is_tv_url(browser.url):
+        if name in DIRECTIONS and not browser.on_home() and not actions.passes_keys(browser.url):
             # Ordinary websites do not understand arrows; move focus for them.
             if phase != "up" and browser.overlay("spatial", name) is True:
                 return

@@ -103,19 +103,17 @@ function maybeAskUpdate(status) {
 }
 
 /* ---------- screensaver ---------- */
-let ambientLayer = null, ambientTimer;
+let ambientLayer = null;
 function setAmbient(on) {
   if (on && !ambientLayer) {
     if (integrityLayer || progressLayer) return;
-    const picture = h('div', { class: 'wall show' }), front = h('div', { class: 'wall show' });
-    const paint = () => { picture.style.backgroundImage = $$('#wall-a.show, #wall-b.show')[0]?.style.backgroundImage || ''; front.style.backgroundImage = $('#wall-front').style.backgroundImage; };
-    ambientLayer = ui.open(h('div', { style: 'position:absolute;inset:0' }, picture, front,
+    const stage = h('div', { class: 'amb-stage' });
+    ambientLayer = ui.open(h('div', { style: 'position:absolute;inset:0' }, stage,
       h('div', { id: 'ambient-clock' }, h('b'), h('span'), h('span', { style: 'display:block;opacity:.7' }, weatherHead))), { cls: 'black' });
-    paint();
+    ambientBg.start(stage);
     tick();
-    ambientTimer = setInterval(() => loadWallpaper().then(() => setTimeout(paint, 1500)), 30000);
   } else if (!on && ambientLayer) {
-    clearInterval(ambientTimer);
+    ambientBg.stop();
     ui.close(ambientLayer);
     ambientLayer = null;
   }
@@ -209,7 +207,8 @@ function openSetup() {
 let bubbleTimer;
 function agentEvent(e) {
   const chat = ui.stack.find(l => l.agent);
-  if (chat) return chat.add(e.text, e.role);
+  if (chat) chat.add(e.text, e.role);
+  if (chat || P.settings.agent.captions !== false) return;   // the caption at the bottom shows replies now
   const bubble = $('#bubble');
   bubble.textContent = e.role === 'user' ? `“${e.text}”` : e.text;
   bubble.hidden = false;
@@ -221,7 +220,7 @@ function agentEvent(e) {
 async function refresh() {
   const r = await api('/api/bootstrap', { quiet: true });
   if (!r.ok) return null;
-  Object.assign(P, { settings: r.settings, apps: r.apps, profiles: r.profiles, keys: r.keys, actions: r.actions, defaultMap: r.default_map, version: r.version });
+  Object.assign(P, { settings: r.settings, apps: r.apps, profiles: r.profiles, keys: r.keys, actions: r.actions, defaultMap: r.default_map, version: r.version, voices: r.voices, addons: r.addons });
   applyAppearance();
   buildHome();
   renderApps();
@@ -247,6 +246,9 @@ const HANDLERS = {
   history: () => renderHistory(),
   wallpaper: () => loadWallpaper(),
   agent: agentEvent,
+  agent_state: e => agentFx.state(e.state),
+  caption: e => agentFx.caption(e),
+  addon_staged: e => offerAddon(e.token, e.manifest, e.requirements),
   toast: e => toast(e.text),
   volume: e => volumeToast(e.level, e.muted),
   cast: showCast,
@@ -264,7 +266,7 @@ async function poll() {
     seq = r.seq;
     P.overlayOpen = r.overlay;
   }
-  setTimeout(poll, document.hidden ? 3000 : 700);
+  setTimeout(poll, document.hidden ? 3000 : agentFx.busy ? 200 : 700);
 }
 
 /* ---------- routes used by the remote and control panel ---------- */
@@ -278,6 +280,7 @@ function route() {
   if (name === 'search') openSearch(rest.length ? decodeURIComponent(rest.join('/')) : '');
   else if (name === 'settings') openSettings(rest[0]);
   else if (name === 'agent') openAgent();
+  else if (name === 'picks') openPicks();
   else ui.focusFirst();
 }
 window.addEventListener('hashchange', route);

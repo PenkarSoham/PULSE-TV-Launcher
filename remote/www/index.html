@@ -95,6 +95,7 @@
   <!-- agent -->
   <section class="page chat-page" data-page="agent" hidden>
     <div id="chat"></div>
+    <p id="agent-state" hidden><i></i><span></span></p>
     <form id="agent-form" class="inline">
       <button id="mic" class="square" type="button" data-icon="mic" aria-label="Tap to talk"></button>
       <input id="ask" placeholder="Ask PULSE">
@@ -146,6 +147,14 @@
       <label class="line">Scene<select data-setting="scene"><option value="night">Night</option><option value="golden">Golden Hour</option><option value="waterline">Waterline</option><option value="fog">Fog</option><option value="rainforest">Rainforest Dawn</option></select></label>
       <label class="line">Navigation<select data-setting="navigation_mode"><option value="spatial">Spatial</option><option value="air_mouse">Air mouse</option></select></label>
     </div>
+    <h2>Agent</h2>
+    <div class="card">
+      <label class="line">Voice<select data-agent="voice_gender"><option value="male">Male</option><option value="female">Female</option></select></label>
+      <label class="line">Spoken replies<select data-agent="speak" data-bool><option value="true">On</option><option value="false">Off</option></select></label>
+      <label class="line">Replies on the TV screen<select data-agent="captions" data-bool><option value="true">On</option><option value="false">Off</option></select></label>
+      <label class="line">Listening light<select data-agent="effects" data-bool><option value="true">On</option><option value="false">Off</option></select></label>
+    </div>
+    <div class="pair"><button type="button" data-api="/api/voice/test">Hear this voice</button></div>
     <h2>API keys</h2>
     <form id="keys-form">
       <label>Groq (agent)<input type="password" name="groq_key" autocomplete="off"></label>
@@ -153,6 +162,9 @@
       <label>YouTube (videos)<input type="password" name="youtube_key" autocomplete="off"></label>
       <button type="submit">Save keys</button>
     </form>
+    <h2>Add-ons</h2>
+    <div class="pair"><button id="addon-button" type="button">Send an add-on to the TV</button></div>
+    <input id="addon-file" type="file" accept=".pulseaddon" hidden>
     <h2>Add a web app</h2>
     <form id="add-form">
       <label>Name<input name="name" required></label>

@@ -1,6 +1,7 @@
 # Part of PULSE TV Launcher. Copyright 2026 Soham Penkar.
 # SPDX-License-Identifier: Apache-2.0
 """High-level operations shared by the remote, the TV UI, the phone and the agent."""
+import json
 import threading
 import time
 from urllib.parse import quote, quote_plus, urlparse
@@ -46,6 +47,12 @@ def is_tv_url(url):
     return bool(u.hostname) and u.hostname.endswith("youtube.com") and u.path.startswith("/tv")
 
 
+def passes_keys(url):
+    """True where the page draws its own D-pad interface: YouTube TV and add-ons with tv_ui."""
+    from . import addons
+    return is_tv_url(url) or addons.tv_ui_url(url)
+
+
 def open_url(url):
     u = urlparse(url or "")
     if u.scheme not in ("http", "https") or not u.hostname:
@@ -83,9 +90,22 @@ def play_youtube(video_id, position=0):
     return launch("youtube", url) or open_url(url)
 
 
+# Back inside an add-on: its pulseOnBack() hook, else a synthetic Escape that it may cancel, else leave to Home.
+ADDON_BACK = """(() => {
+  if (typeof window.pulseOnBack === 'function') { try { return !!window.pulseOnBack(); } catch (e) { return false; } }
+  const e = new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true});
+  return !document.dispatchEvent(e);
+})()"""
+
+
 def back():
     if system.native_running():
         return go_home()
+    from . import addons
+    if addons.addon_of_url(browser.url):
+        if not browser.cdp.evaluate(ADDON_BACK):
+            go_home()
+        return True
     if browser.on_home() or is_tv_url(browser.url):
         browser.key("back")
     else:
@@ -95,6 +115,41 @@ def back():
           if (history.length > 1) history.back(); else location.href = %r;
         })()""" % core.HOME_URL)
     return True
+
+
+def _on_addon(addon_id):
+    from . import addons
+    return addons.addon_of_url(browser.url) == addon_id
+
+
+def addon_search(addon_id, query, catalog=None):
+    """Search inside an add-on: through the open page if it is showing, else by opening it with ?search=."""
+    from . import addons
+    if addon_id not in addons.loaded or addons.loaded[addon_id].get("error") or not (query or "").strip():
+        return False
+    if _on_addon(addon_id):
+        q, c = json.dumps(query), json.dumps(catalog)
+        if browser.cdp.evaluate(f"(() => {{ if (typeof window.pulseOpenSearch === 'function') {{ window.pulseOpenSearch({q}, {c}); return true; }}"
+                                f" window.postMessage({{type: 'pulse:search', query: {q}, catalog: {c}}}, '*'); return true; }})()"):
+            touch()
+            return True
+    url = addons.build_url(addon_id, search=query, catalog=catalog)
+    return launch(addon_id, url) or open_url(url)
+
+
+def addon_play(addon_id, target, catalog=None, episode=None, by_title=False):
+    """Play inside an add-on by id or by title (the add-on searches first when by_title)."""
+    from . import addons
+    if addon_id not in addons.loaded or addons.loaded[addon_id].get("error") or not (target or "").strip():
+        return False
+    if _on_addon(addon_id):
+        t, opts = json.dumps(target), json.dumps({"catalog": catalog, "episodeId": episode, "searchFirst": bool(by_title)})
+        if browser.cdp.evaluate(f"(() => {{ if (typeof window.pulsePlayContent === 'function') {{ window.pulsePlayContent({t}, {opts}); return true; }}"
+                                f" window.postMessage(Object.assign({{type: 'pulse:play', id: {t}}}, {opts}), '*'); return true; }})()"):
+            touch()
+            return True
+    url = addons.build_url(addon_id, **({"play_query": target} if by_title else {"play": target, "episode": episode}), catalog=catalog)
+    return launch(addon_id, url) or open_url(url)
 
 
 def media(command, value=0):

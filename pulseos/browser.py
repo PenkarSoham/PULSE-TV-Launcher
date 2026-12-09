@@ -303,7 +303,7 @@ class Browser:
 
     def on_home(self):
         u = urlparse(self.url)
-        return u.hostname in ("127.0.0.1", "localhost") and u.port == core.PORT
+        return u.hostname in ("127.0.0.1", "localhost") and u.port == core.PORT and not u.path.startswith("/addon/")
 
     def navigate(self, url, tv_ua=False):
         target = self.cdp.active()
@@ -375,8 +375,9 @@ class Browser:
             return result
         # Sent once per page; later calls carry only the new state, which keeps the remote responsive.
         if self._overlay_js is None:
-            self._overlay_js = "\n".join(f.read_text(encoding="utf-8")
-                                         for f in (REMOTE / "icons.js", WEB / "overlay.js"))
+            fx_css = (WEB / "css" / "agentfx.css").read_text(encoding="utf-8")
+            self._overlay_js = "\n".join([f"globalThis.__pulseFxCss = {json.dumps(fx_css)};"] + [
+                f.read_text(encoding="utf-8") for f in (REMOTE / "icons.js", WEB / "overlay.js")])
         return self.cdp.evaluate(f"{self._overlay_js}\n{call}", isolated=True)
 
     def screenshot(self, quality=45):
