@@ -1,6 +1,5 @@
 # Part of PULSE TV Launcher. Copyright 2026 Soham Penkar.
 # SPDX-License-Identifier: Apache-2.0
-import io
 import json
 import os
 import tempfile
