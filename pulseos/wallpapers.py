@@ -18,12 +18,15 @@ from .core import DATA
 
 SCENES = ["night", "golden", "waterline", "fog", "rainforest"]
 IMAGES = (".jpg", ".jpeg", ".png", ".webp")
+VIDEOS = (".mp4", ".webm", ".mkv", ".mov")
+AMBIENT = DATA / "ambient"     # the only pictures ambient mode shows
+CASTS = DATA / "casts"         # pictures and videos from the phone, shown once and then deleted
 ICONS = IMAGES + (".ico", ".svg")
 
 
 def roots():
     home = Path.home()
-    found = [DATA / "wallpapers", DATA / "uploads", home / "Pictures", home / "Downloads"]
+    found = [DATA / "wallpapers", home / "Pictures", home / "Downloads"]
     for base in (Path("/media") / getpass.getuser(), Path("/media/usb"), Path("/mnt")):
         if base.is_dir():
             found.append(base)
@@ -51,6 +54,29 @@ def library(extensions=IMAGES, limit=300):
                     if len(out) >= limit:
                         return out
     return out
+
+
+def ambient_photos():
+    """Pictures in the ambient folder (added from the phone app, or copied into it), by name."""
+    try:
+        files = sorted(p for p in AMBIENT.iterdir()
+                       if p.is_file() and p.suffix.lower() in IMAGES and not p.name.startswith("."))
+    except OSError:
+        return []
+    return [{"name": p.name, "url": f"/media/ambient/{quote(p.name)}"} for p in files]
+
+
+def clear_casts(keep="", older_than=0):
+    """Delete what the phone sent to show on the TV: a cast is never kept, nor used as a background."""
+    now = time.time()
+    # Before casts had their own folder they were saved in uploads/, next to staged add-ons.
+    legacy = [p for p in (DATA / "uploads").glob("*") if p.suffix.lower() in IMAGES + VIDEOS]
+    for p in list(CASTS.glob("*")) + legacy:
+        try:
+            if p.is_file() and p.name != keep and now - p.stat().st_mtime >= older_than:
+                p.unlink()
+        except OSError:
+            pass
 
 
 def file_url(path):

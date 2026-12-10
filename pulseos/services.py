@@ -5,7 +5,7 @@ import re
 import time
 from urllib.parse import urlparse
 
-from . import actions, content, core, system
+from . import actions, content, core, system, wallpapers
 from .agent import agent
 from .browser import browser
 from .core import events, log
@@ -111,6 +111,7 @@ def update_checker(stop):
                 if updates.error:
                     wait = 900
             content.prune_cache()
+            wallpapers.clear_casts(older_than=6 * 3600)   # a cast left on screen for hours
             system.configure_display()
         except Exception:
             log.exception("update check")

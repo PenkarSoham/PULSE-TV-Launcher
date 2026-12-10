@@ -57,7 +57,7 @@ def main():
 
     from waitress import create_server
 
-    from pulseos import addons, services, system
+    from pulseos import addons, services, system, wallpapers
     from pulseos.agent import wake
     from pulseos.api import app, hooks
     from pulseos.browser import browser
@@ -93,6 +93,7 @@ def main():
     for number in (signal.SIGTERM, signal.SIGINT):
         signal.signal(number, lambda *_: core.spawn(finish, 0, name="stop"))
 
+    wallpapers.clear_casts()   # casts are shown once and never kept across restarts
     core.spawn(system.configure_display, name="display")
     core.spawn(services.monitor, stop, name="monitor")
     core.spawn(services.update_checker, stop, name="updates")

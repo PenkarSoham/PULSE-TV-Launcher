@@ -250,7 +250,7 @@ globalThis.__pulse = (() => {
       let dot = root.firstChild;
       if (!dot) {
         dot = root.appendChild(el('div'));
-        dot.style.cssText = 'position:fixed;left:0;top:0;width:22px;height:22px;margin:-14px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px #000,0 2px 8px rgba(0,0,0,.5)';
+        dot.style.cssText = 'position:fixed;left:0;top:0;width:22px;height:22px;margin:-14px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px #000,0 2px 8px rgba(0,0,0,.5);transition:transform 90ms linear,background-color 120ms;will-change:transform';
       }
       dot.style.background = clicked ? '#5e8bff' : 'rgba(94,139,255,.35)';
       dot.style.transform = `translate(${x}px,${y}px) scale(${clicked ? 1.4 : 1})`;

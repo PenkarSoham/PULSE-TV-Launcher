@@ -24,7 +24,7 @@ REMOTE = ROOT / "remote" / "www"
 PORT = int(os.environ.get("PULSE_PORT", "5000"))
 HOME_URL = f"http://127.0.0.1:{PORT}/"
 
-for _d in (DATA, DATA / "uploads", DATA / "wallpapers", DATA / "icons", DATA / "cache"):
+for _d in (DATA, DATA / "uploads", DATA / "wallpapers", DATA / "icons", DATA / "cache", DATA / "ambient", DATA / "casts"):
     _d.mkdir(parents=True, exist_ok=True)
 os.chmod(DATA, 0o700)
 

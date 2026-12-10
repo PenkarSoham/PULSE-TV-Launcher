@@ -344,18 +344,26 @@ $('#addon-file').addEventListener('change', async e => {
 
 /* ---------- cast and snapshot ---------- */
 async function upload(input, purpose) {
-  const file = input.files[0];
-  if (!file) return;
-  const data = new FormData();
-  data.append('purpose', purpose);
-  data.append('file', file);
-  toast('Uploading…');
-  const r = await api('/api/upload', { body: data, timeout: 600000 });
+  const files = [...input.files];
+  if (!files.length) return;
+  let sent = 0;
+  for (const file of files) {
+    const data = new FormData();
+    data.append('purpose', purpose);
+    data.append('file', file);
+    toast(files.length > 1 ? `Uploading ${sent + 1} of ${files.length}…` : 'Uploading…');
+    const r = await api('/api/upload', { body: data, timeout: 600000 });
+    if (!r.ok) break;
+    sent++;
+  }
   input.value = '';
-  if (r.ok) toast(purpose === 'cast' ? 'Showing on TV' : 'Wallpaper added. Choose it in TV Settings.');
+  if (!sent) return;
+  toast(purpose === 'cast' ? 'Showing on TV' : purpose === 'ambient' ? `${sent} ambient photo(s) added`
+    : 'Wallpaper added. Choose it in TV Settings.');
 }
 $('#cast-file').addEventListener('change', e => upload(e.target, 'cast'));
 $('#wall-file').addEventListener('change', e => upload(e.target, 'wallpaper'));
+$('#amb-file').addEventListener('change', e => upload(e.target, 'ambient'));
 $('#shot-button').addEventListener('click', () => {
   const image = $('#shot');
   image.onerror = () => toast('Screen not available');

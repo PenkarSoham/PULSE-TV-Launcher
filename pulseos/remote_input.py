@@ -358,9 +358,30 @@ def perform(action):
 
 
 class AirMouse:
+    """A cursor moved with the arrow keys on sites built for a mouse.
+
+    Moving never waits for the page: the mouse event is sent without waiting, and a worker thread draws the cursor
+    and refreshes the page size, always with the newest position (a slow page cannot queue up key presses).
+    Holding a direction speeds the cursor up smoothly; pushing against the top or bottom edge scrolls gently.
+    The cursor hides after IDLE_HIDE seconds without moving and comes back where it was on the next press."""
+    EDGE = 4
+    IDLE_HIDE = 15
+    MAX_BOOST = 2.5            # times air_speed after holding about 1.3 s
+    SCROLL_EVERY = 0.12        # seconds between wheel steps at an edge
+    SCROLL_STEP = (35, 110)    # pixels per wheel step: slow at first, faster the longer the cursor stays at the edge
+    SCROLL_RAMP = 1.5          # seconds to reach full scroll speed
+
     def __init__(self):
         self.x, self.y = 960, 540
         self.shown = False
+        self.size, self.size_url, self.size_at = (1920, 1080), "", 0.0
+        self.held_since = 0.0
+        self.last_scroll = 0.0
+        self.edge_since = 0.0
+        self.want = None           # newest cursor state for the worker: (x, y, clicked) or None to hide
+        self.wake = threading.Event()
+        self.lock = threading.Lock()
+        self.worker = None
 
     def allowed(self):
         if core.settings.get()["navigation_mode"] != "air_mouse":
@@ -368,12 +389,32 @@ class AirMouse:
         url = browser.url
         return url.startswith("http") and not browser.on_home() and not actions.passes_keys(url)
 
-    def move(self, dx, dy):
-        w, h = browser.viewport()
-        nx, ny = self.x + dx, self.y + dy
-        self.x, self.y = max(4, min(w - 4, nx)), max(4, min(h - 4, ny))
-        if ny != self.y:
-            browser.mouse("scroll", self.x, self.y, dy=260 if dy > 0 else -260)
+    def speed(self, phase):
+        now = time.time()
+        if phase == "down" or not self.held_since:
+            self.held_since = now
+        boost = min(self.MAX_BOOST, 1 + (now - self.held_since) * 1.2)
+        return core.settings.get()["air_speed"] * boost
+
+    def release(self):
+        self.held_since = self.edge_since = 0.0
+
+    def move(self, dx, dy, step=1):
+        """Move by (dx, dy) * step pixels: directions times speed for the remote, plain pixels for the phone touchpad."""
+        w, h = self.size
+        nx, ny = self.x + dx * step, self.y + dy * step
+        self.x, self.y = max(self.EDGE, min(w - self.EDGE, nx)), max(self.EDGE, min(h - self.EDGE, ny))
+        over = ny - self.y
+        if not over:
+            self.edge_since = 0.0
+        else:
+            now = time.time()
+            self.edge_since = self.edge_since or now
+            if now - self.last_scroll >= self.SCROLL_EVERY:
+                self.last_scroll = now
+                low, high = self.SCROLL_STEP
+                amount = round(low + (high - low) * min(1.0, (now - self.edge_since) / self.SCROLL_RAMP))
+                browser.mouse("scroll", self.x, self.y, dy=amount if over > 0 else -amount)
         browser.mouse("move", self.x, self.y)
         self.show()
 
@@ -383,13 +424,42 @@ class AirMouse:
         self.show(True)
 
     def show(self, clicked=False):
-        browser.overlay("cursor", self.x, self.y, clicked)
-        self.shown = True
+        self.shown = True            # before waking the worker, so that it times the idle hide
+        self._draw((self.x, self.y, clicked))
 
     def hide(self):
         if self.shown:
-            browser.overlay("cursor", None)
             self.shown = False
+            self._draw(None)
+
+    def _draw(self, state):
+        with self.lock:
+            self.want = ("cursor", state)
+            if self.worker is None:
+                self.worker = True
+                core.spawn(self._work, name="air-cursor")
+        self.wake.set()
+
+    def _work(self):
+        while True:
+            woke = self.wake.wait(self.IDLE_HIDE if self.shown else None)
+            self.wake.clear()
+            with self.lock:
+                job, self.want = self.want, None
+                if not woke and job is None and self.shown:
+                    job, self.shown = ("cursor", None), False     # idle: hide until the next move
+            if job is None:
+                continue
+            state = job[1]
+            try:
+                browser.overlay("cursor", *(state if state else (None,)))
+                now = time.time()
+                if state and (browser.url != self.size_url or now - self.size_at > 3):
+                    self.size_url, self.size_at = browser.url, now
+                    self.size = browser.viewport()
+                    self.x, self.y = min(self.x, self.size[0] - self.EDGE), min(self.y, self.size[1] - self.EDGE)
+            except Exception:
+                core.log.exception("air mouse cursor")
 
 
 mouse = AirMouse()
@@ -520,12 +590,12 @@ class Router:
         if system.native_running():
             return
         if mouse.allowed():
-            step = core.settings.get()["air_speed"] * (2 if phase == "repeat" else 1)
             if phase == "up":
+                mouse.release()
                 return
             if name in DIRECTIONS:
                 dx, dy = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}[name]
-                mouse.move(dx * step, dy * step)
+                mouse.move(dx, dy, mouse.speed(phase))
             elif name == "ok" and phase == "down":
                 mouse.click()
             return

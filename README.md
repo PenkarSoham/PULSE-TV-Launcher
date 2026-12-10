@@ -34,6 +34,8 @@ Created by **Soham Penkar**. Open source under the [Apache License 2.0](#licence
 - **Control panel** over any app: volume, Wi-Fi, Bluetooth, sleep timer, inputs, recent apps, keyboard, power.
 - **PULSE Agent**: common commands run instantly and offline; an AI model handles the rest.
 - **Phone remote**: web app and Android APK built by GitHub Actions.
+- **Ambient mode** fades between aurora colours, scenes and your ambient photos. Only pictures in `~/.local/share/pulse/ambient` are used; add them with **Add an ambient photo** in the phone app and remove them in **Settings > Appearance > Ambient photos**.
+- **Cast** a photo or video from the phone. It is shown once and deleted from the TV box when you close it (or when the video ends); casts are never used as backgrounds.
 - **Safety**: integrity check after power loss, and update prompts with a progress screen.
 
 ## Requirements

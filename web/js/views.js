@@ -298,6 +298,17 @@ function addonMenu(a) {
   ], a.description);
 }
 
+/* Pictures in the ambient folder: the only photos ambient mode shows. */
+async function openAmbientPhotos() {
+  const r = await api('/api/ambient/photos');
+  if (!r.ok) return;
+  if (!r.photos.length) return toast('No ambient photos yet. In the phone app, choose "Add an ambient photo".');
+  menu('Ambient photos', r.photos.map(p => ({ label: p.name, icon: p.url, desc: 'Select to remove',
+    run: () => confirmDialog(`Remove ${p.name}?`, 'It is deleted from the TV box.', 'Remove',
+      () => api(`/api/ambient/photos/${encodeURIComponent(p.name)}`, { method: 'DELETE' }).then(openAmbientPhotos)) })),
+  `${r.photos.length} photo(s) in ${r.folder}`);
+}
+
 /* ---------- settings ---------- */
 const saveSettings = async patch => { const r = await post('/api/settings', patch); if (r.ok) { P.settings = r.settings; onSettings(); } };
 const set = (key, value) => saveSettings({ [key]: value });
@@ -374,8 +385,9 @@ const CATEGORIES = {
       choice('Change every', w.interval, [1, 2, 3, 5, 10, 15, 20, 25, 30, 60].map(v => [v, `${v} min`]), v => paper({ interval: v })),
       button('Next wallpaper', () => post('/api/wallpaper/next').then(loadWallpaper))),
     ...group('Ambient mode',
-      choice('Background', P.settings.ambient.style, [['dynamic', 'Dynamic mix'], ['wallpapers', 'My wallpapers'], ['scenes', 'Scenes'], ['aurora', 'Aurora (colour that follows the time of day)']],
-        v => set('ambient', { ...P.settings.ambient, style: v }), 'Dynamic mix fades between aurora colours, scenes and your wallpapers'),
+      choice('Background', P.settings.ambient.style, [['dynamic', 'Dynamic mix'], ['wallpapers', 'My ambient photos'], ['scenes', 'Scenes'], ['aurora', 'Aurora (colour that follows the time of day)']],
+        v => set('ambient', { ...P.settings.ambient, style: v }), 'Dynamic mix fades between aurora colours, scenes and your ambient photos'),
+      link('Ambient photos', openAmbientPhotos, 'Only these are shown in ambient mode. Add them with "Add an ambient photo" in the phone app.'),
       choice('Change every', P.settings.ambient.interval, [10, 20, 30, 60, 120].map(v => [v, `${v} seconds`]), v => set('ambient', { ...P.settings.ambient, interval: v }))),
     ...group('Screensaver and power',
       toggle('Screensaver', 'screensaver'),

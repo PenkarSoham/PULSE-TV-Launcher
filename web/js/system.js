@@ -196,12 +196,14 @@ async function openPairing() {
 
 /* ---------- casting from the phone ---------- */
 let castLayer = null;
+/* A cast is shown once: closing it (or the end of a video) deletes the file from the TV box. */
 function showCast(event) {
   if (castLayer) ui.close(castLayer);
+  const name = decodeURIComponent(event.url.split('/').pop());
   const media = event.type === 'video'
     ? h('video', { class: 'media', src: src(event.url), autoplay: true, controls: false })
     : h('img', { class: 'media', src: src(event.url), alt: '' });
-  castLayer = ui.open(media, { cls: 'black', onClose: () => { castLayer = null; }, onKey: e => {
+  const layer = castLayer = ui.open(media, { cls: 'black', onClose: () => { if (castLayer === layer) castLayer = null; post('/api/cast/done', { name }); }, onKey: e => {
     if (media.tagName !== 'VIDEO') return false;
     if (e.key === 'Enter' || e.key === ' ') media.paused ? media.play() : media.pause();
     else if (e.key === 'ArrowLeft') media.currentTime -= 10;
@@ -209,6 +211,7 @@ function showCast(event) {
     else return false;
     return true;
   } });
+  if (media.tagName === 'VIDEO') media.addEventListener('ended', () => ui.close(layer));
 }
 
 /* ---------- first-run setup ---------- */

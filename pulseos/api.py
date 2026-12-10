@@ -216,7 +216,12 @@ def media_icon(name):
 
 @app.get("/media/cast/<name>")
 def media_cast(name):
-    return send_from_directory(DATA / "uploads", name)
+    return send_from_directory(wallpapers.CASTS, name)
+
+
+@app.get("/media/ambient/<name>")
+def media_ambient(name):
+    return send_from_directory(wallpapers.AMBIENT, name)
 
 
 @app.get("/media/appicon/<desktop>")
@@ -481,12 +486,31 @@ def wallpaper():
 
 @app.get("/api/ambient/sources")
 def ambient_sources():
-    """Backgrounds ambient mode can fade between: the user's pictures, plus the built-in scenes."""
-    images = [p["url"] for p in wallpapers.library(limit=80)]
-    w = core.settings.get()["wallpaper"]
-    if w.get("mode") == "reddit":
-        images = wallpapers.reddit(w.get("subreddits", []))[:40] + images
-    return ok(images=images[:100], scenes=wallpapers.SCENES)
+    """Backgrounds ambient mode can fade between: the pictures in the ambient folder, plus the built-in scenes."""
+    return ok(images=[p["url"] for p in wallpapers.ambient_photos()][:300], scenes=wallpapers.SCENES)
+
+
+@app.get("/api/ambient/photos")
+def ambient_photos():
+    return ok(photos=wallpapers.ambient_photos(), folder=str(wallpapers.AMBIENT))
+
+
+@app.delete("/api/ambient/photos/<name>")
+def ambient_photo_remove(name):
+    path = wallpapers.AMBIENT / name
+    if name != Path(name).name or name.startswith(".") or not path.is_file():
+        return fail("No such photo", 404)
+    path.unlink(missing_ok=True)
+    return ok()
+
+
+@app.post("/api/cast/done")
+def cast_done():
+    """The TV closed a cast: delete its file."""
+    name = str(body().get("name", ""))
+    if name == Path(name).name and not name.startswith("."):
+        (wallpapers.CASTS / name).unlink(missing_ok=True)
+    return ok()
 
 
 @app.post("/api/wallpaper/next")
@@ -504,7 +528,8 @@ def library():
 
 @app.post("/api/upload")
 def upload():
-    """Receive a picture or video from the phone, to cast or to keep as wallpaper."""
+    """Receive a picture or video from the phone: to cast (shown once, then deleted), or to keep as a wallpaper
+    or an ambient-mode photo."""
     f = request.files.get("file")
     purpose = request.form.get("purpose", "cast")
     if not f or not f.filename:
@@ -519,11 +544,15 @@ def upload():
         f.save(path)
         events.push("wallpaper")
         return ok(path=str(path))
-    for old in (DATA / "uploads").iterdir():  # keep only recent casts
-        if time.time() - old.stat().st_mtime > 86400:
-            old.unlink(missing_ok=True)
+    if purpose == "ambient":
+        path = wallpapers.AMBIENT / f"{stem}-{uuid.uuid4().hex[:6]}{ext}"
+        f.save(path)
+        return ok(name=path.name)
+    if purpose != "cast":
+        return fail("Unknown purpose")
+    wallpapers.clear_casts()          # only the newest cast exists at any time
     name = f"{stem}-{uuid.uuid4().hex[:6]}{ext}"
-    f.save(DATA / "uploads" / name)
+    f.save(wallpapers.CASTS / name)
     actions.touch()
     actions.go_home("home")
     events.push("cast", url=f"/media/cast/{name}", type="video" if ext in VIDEO else "image")
