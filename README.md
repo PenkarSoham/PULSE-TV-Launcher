@@ -126,7 +126,7 @@ Remotes differ. Use **Settings > Remote > Change a button** to assign any button
 
 ## Phone remote
 
-**Android APK:** download it from this repository's **Releases** page when a release is available. GitHub Actions builds it: each run of **Actions > Android remote APK** keeps it as the `pulse-remote-apk` artifact (you must be signed in to GitHub), and every release published from the `releases` or `debug-releases` branch includes it.
+**Android APK:** download it from this repository's **Releases** page when a release is available. GitHub Actions builds it: each run of **Actions > Android remote APK** keeps it as the `pulse-remote-apk` artifact (you must be signed in to GitHub), and every release includes it (rebuilt only when the phone app changed).
 
 By default the APK is a debug build, signed with a new key on each run, so updating means uninstalling first. For installable updates add these repository secrets:
 

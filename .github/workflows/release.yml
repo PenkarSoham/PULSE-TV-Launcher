@@ -1,12 +1,15 @@
 # Part of PULSE TV Launcher. Copyright 2026 Soham Penkar.
 # SPDX-License-Identifier: Apache-2.0
-# Pushing to "releases" publishes a stable release; pushing to "debug-releases" publishes a pre-release.
+# Pushing to "releases" publishes a stable release. A debug pre-release is published only by hand:
+# Actions > Release > Run workflow, with the "debug-releases" branch selected.
+# The phone APK is rebuilt only when the phone app changed since the last release; otherwise that release's APK is reused.
 # PULSE on each TV box checks these releases (Settings > Updates). See docs/RELEASES.md.
 name: Release
 
 on:
   push:
-    branches: [releases, debug-releases]
+    branches: [releases]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,17 +19,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      apk: ${{ steps.check.outputs.apk }}
+      previous: ${{ steps.check.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Did the phone app change since the last release?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prev=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName -q '.[0].tagName' || true)
+          build=true
+          if [ -n "$prev" ] && git rev-parse -q --verify "refs/tags/$prev" >/dev/null \
+             && git diff --quiet "$prev" HEAD -- remote/ .github/workflows/android.yml \
+             && gh release view "$prev" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -q '\.apk$'; then
+            build=false
+          fi
+          echo "Previous release: ${prev:-none}. Build the APK: $build"
+          echo "apk=$build" >> "$GITHUB_OUTPUT"
+          echo "previous=$prev" >> "$GITHUB_OUTPUT"
+
   tests:
     uses: ./.github/workflows/ci.yml
 
   apk:
+    needs: changes
+    if: needs.changes.outputs.apk == 'true'
     uses: ./.github/workflows/android.yml
     secrets: inherit
     permissions:
       contents: write
 
   publish:
-    needs: [tests, apk]
+    needs: [changes, tests, apk]
+    if: ${{ !cancelled() && needs.tests.result == 'success' && (needs.apk.result == 'success' || needs.apk.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -34,13 +65,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
-        with:
-          name: pulse-remote-apk
-          path: dist
       - name: Work out the version
         id: release
         run: python3 tools/release_meta.py "$GITHUB_REF_NAME" "$GITHUB_RUN_NUMBER" notes.md >> "$GITHUB_OUTPUT"
+      - name: Use the APK built in this run
+        if: needs.changes.outputs.apk == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: pulse-remote-apk
+          path: dist
+      - name: Reuse the APK of the previous release
+        if: needs.changes.outputs.apk != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ needs.changes.outputs.previous }}
+        run: gh release download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir dist
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -4,11 +4,14 @@ PULSE updates itself from the public [GitHub releases](https://github.com/Penkar
 
 ## Branches
 
-| Branch | What it is | Pushing to it |
+| Branch | What it is | Publishing |
 |---|---|---|
-| `main` | Development. Everything is merged here first. | Runs the tests. Nothing is published. |
-| `debug-releases` | Early builds for testing. | Runs the tests, builds the phone APK and publishes a **pre-release** tagged `v<version>-debug.<run>`. |
-| `releases` | Stable releases for everyone. | Runs the tests, builds the phone APK and publishes a **release** tagged `v<version>`. |
+| `main` | Development. Everything is merged here first. | Pushing runs the tests. Nothing is published. |
+| `debug-releases` | Early builds for testing. | **Only by hand**: pushing does nothing. Open **Actions > Release > Run workflow**, choose the `debug-releases` branch, and it publishes a **pre-release** tagged `v<version>-debug.<run>`. |
+| `releases` | Stable releases for everyone. | Pushing runs the tests and publishes a **release** tagged `v<version>`. |
+
+Each release carries the phone APK. It is rebuilt only when `remote/` (or the APK workflow) changed since the previous
+release; otherwise the previous release's APK is attached again, which saves several minutes.
 
 The version is `__version__` in `pulseos/__init__.py`. A stable release fails if its tag already exists, so raise the
 version for every stable release. A debug build is refused once that version is already released as stable
@@ -17,7 +20,7 @@ version for every stable release. A debug build is refused once that version is 
 ### Publishing
 
 ```sh
-# a debug build
+# a debug build: push the branch, then Actions > Release > Run workflow on debug-releases
 git checkout debug-releases && git merge main && git push origin debug-releases
 
 # a stable release: raise __version__ and edit release.json on main first
