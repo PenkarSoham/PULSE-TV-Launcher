@@ -885,6 +885,18 @@ def addons_list():
     return ok(addons=addons.listing())
 
 
+@app.get("/api/addons/<addon_id>/search")
+def addons_search(addon_id):
+    """Search inside one add-on for the Search screen. Slow add-ons only delay their own row."""
+    q = request.args.get("q", "").strip()
+    catalog = request.args.get("catalog", "").strip() or None
+    try:
+        res = addons.search_addon(addon_id, q, catalog=catalog, app=app)
+    except addons.AddonError as e:
+        return fail(str(e), 404)
+    return ok(**res)          # res["ok"] is False when the add-on failed or needs a sign-in (auth_required)
+
+
 @app.get("/api/addons/packages")
 @local_only
 def addons_packages():
@@ -911,7 +923,8 @@ def addons_upload():
         return fail(str(e))
     finally:
         tmp.unlink(missing_ok=True)
-    events.push("addon_staged", token=token, manifest=info["manifest"], requirements=info["requirements"])
+    events.push("addon_staged", token=token, manifest=info["manifest"], requirements=info["requirements"],
+                action=info["action"], installed_version=info["installed_version"])
     return ok(token=token, manifest=info["manifest"])
 
 
@@ -925,7 +938,8 @@ def addons_inspect():
         token, info = addons.stage(path)
     except addons.AddonError as e:
         return fail(str(e))
-    return ok(token=token, manifest=info["manifest"], requirements=info["requirements"], installed=info["installed"])
+    return ok(token=token, manifest=info["manifest"], requirements=info["requirements"], installed=info["installed"],
+              action=info["action"], installed_version=info["installed_version"])
 
 
 @app.get("/api/addons/staged/<token>")
@@ -934,7 +948,8 @@ def addons_staged(token):
     entry = addons.staged(token)
     if not entry:
         return fail("This add-on is no longer waiting. Send it again.", 404)
-    return ok(manifest=entry[1], requirements=addons.inspect_package(entry[0])["requirements"])
+    info = addons.inspect_package(entry[0])
+    return ok(manifest=entry[1], requirements=info["requirements"], action=info["action"], installed_version=info["installed_version"])
 
 
 @app.post("/api/addons/install")

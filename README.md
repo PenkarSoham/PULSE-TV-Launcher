@@ -149,7 +149,7 @@ Keep the keystore private and backed up.
 Hold OK for a long press (app menus, Continue Watching options); the microphone pauses PULSE's voice while you talk; the Agent tab shows
 Listening / Thinking / Speaking and the titles the agent found as posters you can tap; Settings has the voice (male or female), captions and
 the listening light; and **Settings → Add-ons → Send an add-on to the TV**. The Android app carries its own copy of the screen, so it needs the
-new build (version 2.1.0). The same remote in a phone browser at `http://<TV address>:5000/remote/` always matches the TV.
+new build (version 2.2.0). The same remote in a phone browser at `http://<TV address>:5000/remote/` always matches the TV.
 
 ## Voice, listening light and captions
 
@@ -175,6 +175,10 @@ Other people's apps can be installed as `.pulseaddon` files and appear on Home l
 for the format. Install from **Settings → Add-ons** (files in Downloads, on a USB stick, or sent from the phone app), or in a terminal with
 `.venv/bin/python -m pulseos.addons install my.pulseaddon`. **An add-on is a program that runs with PULSE's rights: install only ones
 you trust.** Installing always asks on the TV first.
+
+PULSE's Search screen also searches inside add-ons that support it, and a newer version of an installed add-on replaces it with a fresh
+copy. To make your own, start from the [demo add-on](examples/addons/demo_addon) and the tools in `tools/`: `addon_new.py` creates one,
+`addon_check.py` checks that it is healthy and `addon_pack.py` packs it. [docs/ADDONS.md](docs/ADDONS.md) explains the whole workflow.
 
 ## Agent examples
 

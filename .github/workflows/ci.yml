@@ -20,8 +20,13 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r requirements.txt pyflakes
-      - run: pyflakes app.py pulseos tests tools remote/prepare-android.py
+      - run: pyflakes app.py pulseos tests tools examples remote/prepare-android.py
       - run: python -m unittest discover -s tests -v
+      - name: Check and pack the demo add-on
+        run: |
+          python tools/addon_check.py examples/addons/demo_addon
+          python tools/addon_pack.py examples/addons/demo_addon -o dist
+          python tools/addon_check.py dist/demo_addon-*.pulseaddon
       - uses: actions/setup-node@v4
         with:
           node-version: 22

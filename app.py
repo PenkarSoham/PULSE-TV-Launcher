@@ -85,9 +85,14 @@ def main():
 
     # An unclean previous shutdown starts the check before anyone can use the system.
     if guard.start():
-        logging.getLogger("pulse").warning("previous shutdown was not clean; running integrity check")
-        check.state["unclean"] = True
-        check.start()
+        if core.settings.get()["integrity_check"]:
+            logging.getLogger("pulse").warning("previous shutdown was not clean; running integrity check")
+            check.state["unclean"] = True
+            check.start()
+        else:
+            # Settings > System > "Check after a failed shutdown" is off: note it, do not lock the TV with a check.
+            logging.getLogger("pulse").warning("previous shutdown was not clean; integrity check is turned off in settings")
+            guard.resolve()
 
     # Shut down from a thread: the main thread may be blocked waiting for Chromium.
     for number in (signal.SIGTERM, signal.SIGINT):

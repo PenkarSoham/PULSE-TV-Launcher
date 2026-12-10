@@ -13,7 +13,7 @@ os.environ.setdefault("PULSE_PORT", "5999")
 
 from flask import Flask  # noqa: E402
 
-from pulseos import actions, addons, core  # noqa: E402
+from pulseos import actions, addons, api, content, core  # noqa: E402
 
 ADDON_PY = '''
 from flask import Blueprint, jsonify
@@ -173,11 +173,235 @@ class ContinueWatching(unittest.TestCase):
         self.assertNotIn("url", entry)
         self.assertEqual(entry["position"], 0)
 
+    def test_fractional_seconds_from_players_are_kept(self):
+        core.report_addon_watch("demo", self.item(id="frac", position=20.7, duration="52.0"))
+        entry = next(c for c in core.profile()["continue"] if c["key"] == "addon:demo:frac")
+        self.assertEqual((entry["position"], entry["duration"]), (20, 52))
+        core.report_addon_watch("demo", self.item(id="nan", position=float("nan"), duration=float("inf")))
+        entry = next(c for c in core.profile()["continue"] if c["key"] == "addon:demo:nan")
+        self.assertEqual((entry["position"], entry["duration"]), (0, 0))
+
     def test_an_item_without_an_id_is_refused(self):
         with self.assertRaises(ValueError):
             core.report_addon_watch("demo", {"title": "x"})
         with self.assertRaises(ValueError):
             core.report_addon_watch("BAD ID", self.item())
+
+
+# ---------- search inside add-ons ----------
+
+SEARCH_PY = """
+from flask import Blueprint, jsonify, request
+MODE = {mode!r}
+def register(app, core=None, data_dir=None, url_prefix=None):
+    bp = Blueprint({id!r}, __name__)
+    @bp.route("/")
+    def index(): return "ok"
+    @bp.route("/api/find")
+    def search():
+        q = request.args.get("q", "")
+        if MODE == "auth401":
+            return jsonify(ok=False, error="Sign in please", auth_url=url_prefix + "/login"), 401
+        if MODE == "authjson":
+            return jsonify(ok=False, auth_required=True, error="Verify your session")
+        if MODE == "broken":
+            return "not json", 500
+        items = [{{"id": "m1", "title": "Bunny " + q, "type": "movie", "catalog": request.args.get("catalog") or "main",
+                   "desc": "A rabbit", "year": "2008", "poster": "https://img.example/p.jpg"}},
+                 {{"id": "s1", "title": "A Series", "type": "series", "catalog": "tv"}},
+                 {{"title": "no id and no url: dropped"}}]
+        if MODE == "url":
+            items[0]["url"] = f"http://127.0.0.1:{{core.PORT}}{{url_prefix}}/?play=m1&catalog=main&from=url"
+        if MODE == "relative":
+            items[0]["play_url"] = url_prefix + "/?play=m1&from=relative"
+        if MODE == "foreign":
+            items[0]["url"] = "https://elsewhere.example/watch?m1"
+        return jsonify(ok=True, results=items)
+    app.register_blueprint(bp, url_prefix=url_prefix)
+    result = {{}}
+    if MODE == "hook":
+        result["search"] = lambda query, catalog=None, base_url=None: {{"ok": True, "results": [
+            {{"id": "h1", "title": "From the hook: " + query, "catalog": catalog or "", "url": base_url + url_prefix + "/?play=h1"}}]}}
+    return result
+"""
+
+
+def search_addon_package(addon_id, mode, caps=("direct_search", "direct_play"), version="1.0.0"):
+    m = manifest(id=addon_id, name=addon_id.title(), version=version, mount_prefix=f"/addon/{addon_id}", data_subdir=f"addons/{addon_id}",
+                 capabilities=list(caps), routes={"search": "/api/find"}, app_tile={"name": addon_id.title(), "tv_ui": True})
+    return package({"manifest.json": json.dumps(m), "addon.py": SEARCH_PY.format(mode=mode, id=addon_id)})
+
+
+class AddonSearch(unittest.TestCase):
+    MODES = ("plain", "url", "relative", "foreign", "auth401", "authjson", "broken", "hook")
+
+    @classmethod
+    def setUpClass(cls):
+        addons.loaded.clear()
+        for mode in cls.MODES:
+            addons.install(search_addon_package(f"s-{mode}", mode), run_pip=False)
+        addons.install(search_addon_package("nosearch", "plain", caps=("direct_play",)), run_pip=False)
+        cls.app = Flask("search")
+        addons.load_all(cls.app)
+
+    @classmethod
+    def tearDownClass(cls):
+        for mode in cls.MODES:
+            addons.remove(f"s-{mode}")
+        addons.remove("nosearch")
+
+    def search(self, mode, query="bunny", **kw):
+        return addons.search_addon(f"s-{mode}", query, app=self.app, **kw)
+
+    def test_results_keep_their_own_url(self):
+        r = self.search("url")
+        self.assertTrue(r["ok"])
+        first = r["results"][0]
+        self.assertTrue(first["url"].endswith("/addon/s-url/?play=m1&catalog=main&from=url"))
+        self.assertEqual(first["links"], [{"app": "s-url", "label": "Play on S-Url", "available": True, "url": first["url"]}])
+        self.assertEqual((first["addon_id"], first["addon_name"], first["overview"], first["year"]), ("s-url", "S-Url", "A rabbit", "2008"))
+
+    def test_results_without_url_fall_back_to_build_url(self):
+        r = self.search("plain")
+        self.assertEqual([x["id"] for x in r["results"]], ["m1", "s1"])     # the item with neither id nor url is dropped
+        self.assertEqual(r["results"][0]["url"], addons.build_url("s-plain", play="m1", catalog="main"))
+        self.assertEqual(r["results"][1]["type"], "series")
+
+    def test_a_relative_play_url_is_made_absolute(self):
+        self.assertEqual(self.search("relative")["results"][0]["url"], f"http://127.0.0.1:{core.PORT}/addon/s-relative/?play=m1&from=relative")
+
+    def test_a_url_to_another_site_is_replaced(self):
+        self.assertEqual(self.search("foreign")["results"][0]["url"], addons.build_url("s-foreign", play="m1", catalog="main"))
+
+    def test_the_catalog_is_passed_on(self):
+        self.assertEqual(self.search("plain", catalog="kids")["results"][0]["catalog"], "kids")
+
+    def test_401_means_auth_required(self):
+        r = self.search("auth401")
+        self.assertEqual((r["ok"], r["auth_required"], r["error"], r["results"]), (False, True, "Sign in please", []))
+        self.assertEqual(r["auth_url"], f"http://127.0.0.1:{core.PORT}/addon/s-auth401/login")
+
+    def test_auth_required_in_json(self):
+        r = self.search("authjson")
+        self.assertTrue(r["auth_required"])
+        self.assertEqual(r["auth_url"], addons.build_url("s-authjson"))
+
+    def test_a_broken_addon_gives_an_error_not_an_exception(self):
+        r = self.search("broken")
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["results"], [])
+
+    def test_the_python_hook_is_preferred(self):
+        r = self.search("hook", "sintel", catalog="main")
+        self.assertEqual([(x["title"], x["catalog"]) for x in r["results"]], [("From the hook: sintel", "main")])
+
+    def test_only_direct_search_addons_can_be_searched(self):
+        with self.assertRaises(addons.AddonError):
+            addons.search_addon("nosearch", "x", app=self.app)
+        with self.assertRaises(addons.AddonError):
+            addons.search_addon("not-installed", "x", app=self.app)
+
+    def test_an_empty_query_returns_no_results(self):
+        r = self.search("plain", "  ")
+        self.assertEqual((r["ok"], r["results"]), (True, []))
+
+    def test_a_slow_addon_times_out(self):
+        slow = {"manifest": {"name": "Slow", "capabilities": ["direct_search"], "routes": {"search": "/x"}}, "prefix": "/addon/slow",
+                "search": lambda q, catalog=None, base_url=None: __import__("time").sleep(2) or {"results": []}, "error": ""}
+        with mock.patch.dict(addons.loaded, {"slow": slow}), mock.patch.object(addons, "SEARCH_TIMEOUT", 0.3):
+            r = addons.search_addon("slow", "x")
+        self.assertFalse(r["ok"])
+        self.assertIn("too long", r["error"])
+
+    def test_the_search_api(self):
+        client = api.app.test_client()
+        headers = {"X-Pulse-Token": core.secrets_store.data["local_token"], "Host": f"127.0.0.1:{core.PORT}"}
+        get = lambda path, **kw: client.get(path, headers=kw.get("headers", headers), environ_base={"REMOTE_ADDR": "127.0.0.1"})
+        r = get("/api/addons/s-hook/search?q=bunny&catalog=main")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["results"][0]["title"], "From the hook: bunny")
+        self.assertEqual(get("/api/addons/not-installed/search?q=x").status_code, 404)
+        self.assertEqual(get("/api/addons/nosearch/search?q=x").status_code, 404)
+        self.assertEqual(get("/api/addons/s-hook/search?q=x", headers={"Host": f"127.0.0.1:{core.PORT}"}).status_code, 401)
+
+    def test_pulse_search_lists_searchable_addons(self):
+        with mock.patch.object(content, "search_titles", return_value=[]), mock.patch.object(content, "youtube_search", return_value=[]), \
+                mock.patch.object(content, "suggestions", return_value=[]):
+            r = content.search("bunny")
+        ids = [a["id"] for a in r["searchable_addons"]]
+        self.assertIn("s-plain", ids)
+        self.assertNotIn("nosearch", ids)
+        self.assertIn("s-broken", ids)     # listed even though its search fails: its own row shows the error
+        quick = {q["app"]: q for q in r["quick"] if q.get("addon")}
+        self.assertEqual(quick["s-plain"]["url"], addons.build_url("s-plain", search="bunny"))
+        self.assertEqual(quick["s-plain"]["label"], "S-Plain")
+
+    def test_hidden_addons_are_not_offered(self):
+        core.profiles.edit(lambda d: core.active_profile(d)["hidden"].append("s-plain"))
+        try:
+            with mock.patch.object(content, "search_titles", return_value=[]), mock.patch.object(content, "youtube_search", return_value=[]), \
+                    mock.patch.object(content, "suggestions", return_value=[]):
+                r = content.search("bunny")
+            self.assertNotIn("s-plain", [a["id"] for a in r["searchable_addons"]])
+        finally:
+            core.profiles.edit(lambda d: core.active_profile(d)["hidden"].remove("s-plain"))
+
+
+class ManifestRoutes(unittest.TestCase):
+    def test_default_search_route(self):
+        self.assertEqual(addons.validate_manifest(manifest())["routes"], {"search": "/api/search"})
+
+    def test_custom_and_bad_routes(self):
+        self.assertEqual(addons.validate_manifest(manifest(routes={"search": "/v2/find"}))["routes"]["search"], "/v2/find")
+        for bad in ("api/search", "/../x", "http://x/y", 5):
+            with self.assertRaises(addons.AddonError, msg=bad):
+                addons.validate_manifest(manifest(routes={"search": bad}))
+        self.assertNotIn("other", addons.validate_manifest(manifest(routes={"other": "no slash"}))["routes"])
+
+
+# ---------- updating an installed add-on ----------
+
+class Updates(unittest.TestCase):
+    ID = "upd"
+
+    def pkg(self, version, marker="v1"):
+        m = manifest(id=self.ID, version=version, mount_prefix=f"/addon/{self.ID}", data_subdir=f"addons/{self.ID}")
+        return package({"manifest.json": json.dumps(m), "addon.py": ADDON_PY, "marker.txt": marker})
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(addons.ADDONS / self.ID, ignore_errors=True)
+
+    def test_version_order(self):
+        k = addons.version_key
+        self.assertLess(k("1.0.0"), k("1.0.1"))
+        self.assertLess(k("1.9"), k("1.10"))
+        self.assertEqual(k("1.0"), k("1.0.0"))
+
+    def test_a_newer_version_replaces_the_addon_and_its_data(self):
+        addons.install(self.pkg("1.0.0", "old"), run_pip=False)
+        data = addons.ADDONS / self.ID / "history.json"
+        data.write_text("{}")
+        info = addons.inspect_package(self.pkg("1.0.1"))
+        self.assertEqual((info["action"], info["installed_version"]), ("update", "1.0.0"))
+        result = addons.install(self.pkg("1.0.1", "new"), run_pip=False)
+        self.assertEqual((result["action"], result["previous_version"]), ("update", "1.0.0"))
+        self.assertFalse(data.exists(), "the old version's data must not be carried over")
+        self.assertEqual((addons.ADDONS / self.ID / "code" / "marker.txt").read_text(), "new")
+        self.assertEqual(addons.installed_version(self.ID), "1.0.1")
+
+    def test_the_same_or_an_older_version_is_refused(self):
+        addons.install(self.pkg("1.2.0"), run_pip=False)
+        self.assertEqual(addons.inspect_package(self.pkg("1.2.0"))["action"], "same")
+        self.assertEqual(addons.inspect_package(self.pkg("1.1.9"))["action"], "older")
+        for version in ("1.2.0", "1.1.9"):
+            with self.assertRaises(addons.AddonError, msg=version):
+                addons.install(self.pkg(version), run_pip=False)
+        self.assertEqual(addons.installed_version(self.ID), "1.2.0")
+
+    def test_a_first_install_is_an_install(self):
+        self.assertEqual(addons.inspect_package(self.pkg("0.1.0"))["action"], "install")
+        self.assertEqual(addons.install(self.pkg("0.1.0"), run_pip=False)["action"], "install")
 
 
 if __name__ == "__main__":

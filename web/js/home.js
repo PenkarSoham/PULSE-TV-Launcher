@@ -228,7 +228,7 @@ function titleSheet(m) {
   const layer = ui.open(h('div', { class: 'sheet detail' },
     art ? h('div', { class: 'art', style: `background-image:${bg(art)}` }) : null,
     h('div', { class: 'body' }, h('h1', {}, m.title), facts(m), m.overview ? h('p', { class: 'overview' }, m.overview) : null, list)));
-  list.append(...m.links.map((l, i) => menuItem({ label: l.label, glyph: 'play', desc: l.available ? 'Included in your region' : '' },
+  list.append(...m.links.map((l, i) => menuItem({ label: l.label, glyph: 'play', desc: m.addon_id ? `Opens in ${m.addon_name || 'the add-on'}` : l.available ? 'Included in your region' : '' },
     () => { ui.close(layer); launch(l.app, l.url); })));
   const best = list.children[Math.max(0, m.links.findIndex(l => l.available))];
   if (best) ui.focus(best, true);

@@ -192,6 +192,7 @@ DEFAULT_SETTINGS = {
     "inputs": {},                      # phys address -> {"name": str, "hidden": bool}
     "cec_turn_on_tv": True,
     "update_check": True,
+    "integrity_check": True,          # check the system on the next start after a failed (unclean) shutdown
     "update_channel": "releases",     # releases (stable) | debug-releases (also pre-releases)
     "update_snooze_until": 0,
     "agent": {"speak": True, "wake_word": False, "voice": "en-IN-PrabhatNeural",
@@ -324,7 +325,13 @@ def report_addon_watch(addon_id, item):
     if not isinstance(item, dict) or not re.fullmatch(r"[a-z0-9_-]{2,40}", str(addon_id)):
         raise ValueError("bad add-on watch report")
     text = lambda k, n=200: str(item.get(k) or "")[:n]
-    number = lambda k: max(0, int(item.get(k) or 0)) if str(item.get(k) or 0).lstrip("-").isdigit() else 0
+
+    def number(key):           # seconds; players report fractions (12.7), anything else counts as 0
+        try:
+            value = float(item.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+        return int(value) if 0 < value < 10**7 else 0
     ident = text("id") or text("video_id")
     if not ident:
         raise ValueError("item needs an id")

@@ -1,0 +1,24 @@
+{
+  "attribution": "Films © Blender Foundation (www.blender.org), licensed CC BY 3.0. Streamed from download.blender.org.",
+  "catalogs": {"main": "Open Movies"},
+  "items": [
+    {
+      "id": "big-buck-bunny", "title": "Big Buck Bunny", "type": "movie", "catalog": "main", "year": "2008",
+      "genres": ["animation", "comedy", "family"], "colors": ["#5aa02c", "#1d3c0a"],
+      "desc": "A giant, gentle rabbit takes revenge on three bullying rodents. Trailer of the Blender Foundation's open movie.",
+      "video": "https://download.blender.org/peach/trailer/trailer_720p.mov"
+    },
+    {
+      "id": "sintel", "title": "Sintel", "type": "movie", "catalog": "main", "year": "2010",
+      "genres": ["animation", "fantasy", "adventure"], "colors": ["#c0612b", "#2b0f05"],
+      "desc": "A lonely young woman searches for the baby dragon she once rescued. Trailer of the Blender Foundation's open movie.",
+      "video": "https://download.blender.org/durian/trailer/sintel_trailer-720p.mp4"
+    },
+    {
+      "id": "tears-of-steel", "title": "Tears of Steel", "type": "movie", "catalog": "main", "year": "2012",
+      "genres": ["science fiction", "action"], "colors": ["#3a6fb0", "#0a1424"],
+      "desc": "Scientists and warriors in a future Amsterdam try to save the world from destructive robots. A 12 minute live-action open movie.",
+      "video": "https://download.blender.org/demo/movies/ToS/tears_of_steel_720p.mov"
+    }
+  ]
+}

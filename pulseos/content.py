@@ -219,9 +219,10 @@ def search_titles(query):
 
 
 def search(query):
+    from . import addons
     query = query.strip()[:120]
     if not query:
-        return {"query": "", "titles": [], "videos": [], "apps": [], "quick": [], "suggestions": []}
+        return {"query": "", "titles": [], "videos": [], "apps": [], "quick": [], "suggestions": [], "searchable_addons": []}
     with ThreadPoolExecutor(3) as pool:
         titles = pool.submit(search_titles, query)
         videos = pool.submit(youtube_search, query)
@@ -231,8 +232,12 @@ def search(query):
         quick = [{"app": p, "label": label, "url": SEARCH_URLS[p].format(quote(query) if p == "youtube" else quote_plus(query))}
                  for p, label in (("youtube", "YouTube"), ("prime", "Prime Video"), ("netflix", "Netflix"), ("google", "Google"))
                  if p in installed]
+        # Every installed add-on that can be searched appears next to the built-in services. Its results are
+        # fetched separately (/api/addons/<id>/search) so that a slow add-on never delays this answer.
+        searchable = [{**a, "search_url": addons.build_url(a["id"], search=query)} for a in addons.searchable(installed)]
+        quick += [{"app": a["id"], "label": a["name"], "url": a["search_url"], "addon": True} for a in searchable]
         result = {"query": query, "titles": titles.result(), "videos": videos.result(), "apps": apps,
-                  "quick": quick, "suggestions": words.result()}
+                  "quick": quick, "suggestions": words.result(), "searchable_addons": searchable}
     # Only offer links for apps this profile actually has.
     for item in result["titles"]:
         item["links"] = [l for l in item["links"] if l["app"] in installed]

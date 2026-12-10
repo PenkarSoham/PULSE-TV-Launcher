@@ -307,7 +307,7 @@ const HANDLERS = {
   agent: agentEvent,
   agent_state: e => agentFx.state(e.state),
   caption: e => agentFx.caption(e),
-  addon_staged: e => offerAddon(e.token, e.manifest, e.requirements),
+  addon_staged: e => offerAddon(e.token, e.manifest, e.requirements, e.action, e.installed_version),
   toast: e => toast(e.text),
   volume: e => volumeToast(e.level, e.muted),
   cast: showCast,

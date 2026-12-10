@@ -1,0 +1,3 @@
+# Python packages this add-on needs, one per line: plain names with optional versions only.
+# PULSE installs them with "pip --only-binary :all:" when the add-on is installed.
+# Flask is already part of PULSE, so this demo needs nothing extra.

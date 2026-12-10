@@ -21,6 +21,8 @@ import sys
 import tempfile
 import threading
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -34,11 +36,13 @@ CAPABILITIES = ("tv_dpad", "continue_watching", "direct_search", "direct_play")
 MAX_PACKAGE = 60 * 1024 * 1024
 MAX_UNPACKED = 150 * 1024 * 1024
 MAX_FILES = 2000
+ROUTE = re.compile(r"/[A-Za-z0-9._~/-]{0,120}")
+SEARCH_TIMEOUT = 15                          # seconds an add-on may take to answer a search
 # A requirement is a plain package name with optional version bounds: no URLs, paths, options or markers.
 REQUIREMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]+\])?\s*((==|>=|<=|~=|!=|<|>)\s*[A-Za-z0-9.*+!_-]+\s*,?\s*)*")
 
 state = core.Store("addons", {"disabled": []})
-loaded = {}                                  # id -> {"manifest", "tile", "prefix", "error"}
+loaded = {}                                  # id -> {"manifest", "tile", "prefix", "search", "error"}
 _staged = {}                                 # token -> (path, manifest, expires)
 _lock = threading.RLock()
 
@@ -71,15 +75,49 @@ def validate_manifest(raw, code_dir=None):
     if code_dir is not None and not (Path(code_dir) / entry).is_file():
         raise AddonError(f"entrypoint {entry} is missing")
     caps = [str(c) for c in raw.get("capabilities", []) if isinstance(c, str)][:12]
+    raw_routes = raw.get("routes") if isinstance(raw.get("routes"), dict) else {}
+    routes = {}
+    for key, value in raw_routes.items():
+        if isinstance(key, str) and isinstance(value, str) and ROUTE.fullmatch(value) and ".." not in value:
+            routes[key[:30]] = value
+        elif key == "search":
+            raise AddonError("routes.search must be a path such as /api/search")
+    routes.setdefault("search", "/api/search")
     tile = raw.get("app_tile") if isinstance(raw.get("app_tile"), dict) else {}
     tv_ui = bool(raw.get("tv_ui", tile.get("tv_ui", False)))
     return {
         "id": addon_id, "name": str(raw.get("name") or addon_id)[:60], "version": str(raw.get("version") or "0")[:20],
         "description": str(raw.get("description") or "")[:300], "mount_prefix": prefix_of(addon_id),
-        "data_subdir": data_subdir, "entrypoint": entry, "tv_ui": tv_ui, "capabilities": caps,
+        "data_subdir": data_subdir, "entrypoint": entry, "tv_ui": tv_ui, "capabilities": caps, "routes": routes,
         "app_tile": {"name": str(tile.get("name") or raw.get("name") or addon_id)[:40],
                      "category": str(tile.get("category") or "media")[:20], "tv_ui": tv_ui},
     }
+
+
+def version_key(version):
+    """Comparable form of a version such as 1.0.1 (numbers only; 1.0 equals 1.0.0)."""
+    numbers = [int(n) for n in re.findall(r"\d+", str(version))[:6]]
+    while numbers and numbers[-1] == 0:
+        numbers.pop()
+    return tuple(numbers)
+
+
+def installed_version(addon_id):
+    """Version of the copy installed from a .pulseaddon file, or None."""
+    try:
+        raw = json.loads((ADDONS / addon_id / "code" / "manifest.json").read_text(encoding="utf-8"))
+        return str(raw.get("version") or "0")[:20]
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def install_action(manifest):
+    """What installing this manifest would do: install, update, same (already installed) or older."""
+    current = installed_version(manifest["id"])
+    if current is None:
+        return "install", None
+    new, old = version_key(manifest["version"]), version_key(current)
+    return ("update" if new > old else "same" if new == old else "older"), current
 
 
 def requirements_of(directory):
@@ -141,8 +179,9 @@ def inspect_package(path):
     """Describe an add-on file without installing it."""
     with tempfile.TemporaryDirectory(prefix="pulse-addon-") as tmp:
         manifest = _safe_extract(Path(path), tmp)
-        return {"manifest": manifest, "requirements": requirements_of(tmp),
-                "installed": manifest["id"] in installed_ids(), "size": Path(path).stat().st_size}
+        action, current = install_action(manifest)
+        return {"manifest": manifest, "requirements": requirements_of(tmp), "installed": manifest["id"] in installed_ids(),
+                "action": action, "installed_version": current, "size": Path(path).stat().st_size}
 
 
 def stage(path):
@@ -173,10 +212,18 @@ def staged(token):
 
 
 def install(path, run_pip=True):
-    """Unpack an add-on into the data folder, install its requirements, and record it. Needs a restart to load."""
+    """Unpack an add-on into the data folder, install its requirements, and record it. Needs a restart to load.
+
+    A newer version of an installed add-on replaces it completely: the old code and all of the add-on's saved data
+    are deleted and a fresh copy is installed. The same or an older version is refused."""
     with _lock, tempfile.TemporaryDirectory(prefix="pulse-addon-") as tmp:
         manifest = _safe_extract(Path(path), tmp)
         addon_id = manifest["id"]
+        action, current = install_action(manifest)
+        if action == "same":
+            raise AddonError(f"{manifest['name']} {manifest['version']} is already installed")
+        if action == "older":
+            raise AddonError(f"A newer version of {manifest['name']} ({current}) is already installed")
         wanted = requirements_of(tmp)
         if wanted and run_pip:
             req = Path(tmp) / "requirements.txt"
@@ -185,6 +232,8 @@ def install(path, run_pip=True):
             if code != 0:
                 raise AddonError("Could not install the add-on's requirements: " + (err.strip().splitlines() or ["pip failed"])[-1][:120])
         base = ADDONS / addon_id
+        if action == "update":
+            shutil.rmtree(base, ignore_errors=True)       # a fresh copy: nothing of the old version is kept
         base.mkdir(parents=True, exist_ok=True)
         new, old = base / "code.new", base / "code"
         shutil.rmtree(new, ignore_errors=True)
@@ -192,8 +241,11 @@ def install(path, run_pip=True):
         shutil.rmtree(old, ignore_errors=True)
         os.replace(new, old)
         state.edit(lambda d: d.update(disabled=[x for x in d["disabled"] if x != addon_id]))
-    log.info("installed add-on %s %s", addon_id, manifest["version"])
-    return manifest
+    if action == "update":
+        log.info("updated add-on %s from %s to %s (old data deleted)", addon_id, current, manifest["version"])
+    else:
+        log.info("installed add-on %s %s", addon_id, manifest["version"])
+    return {**manifest, "action": action, "previous_version": current}
 
 
 def remove(addon_id):
@@ -320,7 +372,8 @@ def load_one(app, addon_id, code, data_dir):
         raise AddonError("The add-on did not mount anything under its prefix")
     tile = _tile(manifest, result)
     _add_tile(tile)
-    loaded[addon_id] = {"manifest": manifest, "tile": tile, "prefix": manifest["mount_prefix"], "error": ""}
+    hook = result.get("search") if isinstance(result, dict) and callable(result.get("search")) else None
+    loaded[addon_id] = {"manifest": manifest, "tile": tile, "prefix": manifest["mount_prefix"], "search": hook, "error": ""}
     log.info("add-on %s %s mounted at %s", addon_id, manifest["version"], manifest["mount_prefix"])
 
 
@@ -377,6 +430,105 @@ def build_url(addon_id, *, search=None, play=None, play_query=None, catalog=None
         query.append(("catalog", catalog))
     tail = "&".join(f"{k}={quote(str(v), safe='')}" for k, v in query)
     return f"http://127.0.0.1:{core.PORT}{prefix_of(addon_id)}/" + (f"?{tail}" if tail else "")
+
+
+_search_pool = ThreadPoolExecutor(4, thread_name_prefix="addon-search")
+
+
+def _own_url(addon_id, url):
+    """An address of this add-on's own pages, made absolute; anything else (another site) is refused."""
+    if not isinstance(url, str) or not url:
+        return None
+    prefix = prefix_of(addon_id)
+    if url == prefix or url.startswith(prefix + "/") or url.startswith(prefix + "?"):
+        return f"http://127.0.0.1:{core.PORT}{url}"
+    return url if addon_of_url(url) == addon_id else None
+
+
+def _image(addon_id, url):
+    if not isinstance(url, str) or not url:
+        return ""
+    if url.startswith(("https://", "http://")):
+        return url[:500]
+    return url[:500] if url.startswith(prefix_of(addon_id) + "/") else ""
+
+
+def normalize_result(addon_id, name, item):
+    """One search result in the shape the Search screen shows, or None if it cannot be played."""
+    if not isinstance(item, dict):
+        return None
+    rid = str(item.get("id") or "")[:200]
+    title = str(item.get("title") or item.get("name") or "").strip()[:200]
+    if not title:
+        return None
+    catalog = str(item.get("catalog") or "")[:60]
+    url = (_own_url(addon_id, item.get("url")) or _own_url(addon_id, item.get("play_url"))
+           or (build_url(addon_id, play=rid, catalog=catalog or None) if rid else None))
+    if not url:
+        return None
+    return {"id": rid or title, "addon_id": addon_id, "addon_name": name, "title": title,
+            "type": "series" if str(item.get("type") or "").lower() in ("series", "tv", "show") else "movie",
+            "catalog": catalog, "provider": str(item.get("provider") or "")[:60], "year": str(item.get("year") or "")[:10],
+            "rating": str(item.get("rating") or "")[:10],
+            "overview": str(item.get("desc") or item.get("overview") or item.get("description") or "")[:600],
+            "poster": _image(addon_id, item.get("poster")), "backdrop": _image(addon_id, item.get("backdrop")),
+            "url": url, "links": [{"app": addon_id, "label": f"Play on {name}", "available": True, "url": url}]}
+
+
+def _ask(info, query, catalog, app):
+    """(HTTP status, JSON) from the add-on's search hook, else from its mounted search route."""
+    base_url = f"http://127.0.0.1:{core.PORT}"
+    if info.get("search"):
+        return 200, info["search"](query, catalog=catalog, base_url=base_url)
+    if app is None:
+        raise AddonError("No web app to ask")
+    params = {"q": query, **({"catalog": catalog} if catalog else {})}
+    route = info["prefix"] + info["manifest"]["routes"]["search"]
+    client = app.test_client()
+    resp = client.get(route, query_string=params, base_url=base_url, environ_base={"REMOTE_ADDR": "127.0.0.1"})
+    return resp.status_code, resp.get_json(silent=True)
+
+
+def search_addon(addon_id, query, catalog=None, app=None, limit=24):
+    """Search inside an add-on with the direct_search capability (contract: docs/ADDONS.md, "Search").
+    Raises AddonError if it cannot be searched; otherwise returns ok/results, or auth_required with auth_url."""
+    info = loaded.get(addon_id)
+    if not info or info.get("error") or "direct_search" not in info["manifest"].get("capabilities", []):
+        raise AddonError("This add-on cannot be searched")
+    name = info["manifest"]["name"]
+    query = str(query or "").strip()[:120]
+    catalog = str(catalog).strip()[:60] if catalog else None
+    out = {"ok": True, "addon_id": addon_id, "addon_name": name, "query": query, "results": [],
+           "search_url": build_url(addon_id, search=query) if query else build_url(addon_id)}
+    if not query:
+        return out
+    try:
+        status, data = _search_pool.submit(_ask, info, query, catalog, app).result(timeout=SEARCH_TIMEOUT)
+    except FutureTimeout:
+        return {**out, "ok": False, "error": f"{name} took too long to answer"}
+    except Exception as e:
+        log.warning("search in add-on %s failed: %s", addon_id, f"{type(e).__name__}: {e}"[:200])
+        return {**out, "ok": False, "error": f"{name} could not search"}
+    data = data if isinstance(data, dict) else {}
+    if status == 401 or data.get("auth_required") is True:
+        return {**out, "ok": False, "auth_required": True,
+                "error": str(data.get("error") or f"{name} needs you to sign in")[:200],
+                "auth_url": _own_url(addon_id, data.get("auth_url")) or build_url(addon_id)}
+    if status >= 400 or data.get("ok") is False:
+        return {**out, "ok": False, "error": str(data.get("error") or f"{name} could not search")[:200]}
+    items = data.get("results") if isinstance(data.get("results"), list) else []
+    results = [r for r in (normalize_result(addon_id, name, i) for i in items[:200]) if r]
+    return {**out, "results": results[:max(1, int(limit))]}
+
+
+def searchable(visible_ids=None):
+    """Loaded add-ons that can be searched, optionally only those whose tile the profile shows."""
+    out = []
+    for info in with_capability("direct_search"):
+        m = info["manifest"]
+        if visible_ids is None or m["id"] in visible_ids:
+            out.append({"id": m["id"], "name": info["tile"]["name"], "icon": info["tile"].get("icon", "")})
+    return out
 
 
 def _names(capability):
@@ -452,6 +604,11 @@ def main(argv):
     elif command == "install" and len(argv) >= 2:
         info = inspect_package(argv[1])
         m = info["manifest"]
+        if info["action"] in ("same", "older"):
+            print(f"{m['name']} {info['installed_version']} is already installed; this file is {m['version']}.")
+            return 1
+        if info["action"] == "update":
+            print(f"Update from {info['installed_version']}: the old version and all of its saved data are deleted.")
         print(f"{m['name']} {m['version']} (id {m['id']})\n{m['description']}\ncapabilities: {', '.join(m['capabilities']) or 'none'}"
               f"\npython packages: {', '.join(info['requirements']) or 'none'}\n\nAn add-on is a program that runs with PULSE's rights.")
         if "--yes" not in argv and input("Install it? [y/N] ").strip().lower() != "y":

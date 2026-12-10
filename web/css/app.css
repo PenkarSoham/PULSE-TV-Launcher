@@ -236,6 +236,8 @@ button.item:focus .switch:not(.on) { background: #a9afbd; }
 .chips { display: flex; flex-wrap: wrap; gap: .6rem; flex: 0 0 auto; }
 .sheet .chip, .full .chip { height: 2.7rem; font-size: .98rem; background: var(--raised); border-color: var(--stroke); }
 .sheet .chip:focus, .full .chip:focus { background: var(--focus-bg); }
+.full .chip.on { background: var(--accent, #5e8bff); border-color: transparent; color: #fff; }
+.full .chip.on:focus { background: var(--focus-bg); color: var(--focus-text); }
 
 /* app library */
 .apps-grid { display: grid; grid-template-columns: repeat(6, 1fr); align-content: start; gap: 3.8rem 1.8rem; padding: 1.4rem 1.6rem 3.2rem; overflow: hidden; flex: 1; min-height: 0; }

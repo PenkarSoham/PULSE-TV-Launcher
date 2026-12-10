@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<!-- Part of PULSE TV Launcher. Copyright 2026 Soham Penkar. SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo Add-on</title>
+<link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+  <header>
+    <img class="logo" src="static/icon.svg" alt="">
+    <h1>Demo Add-on</h1>
+    <input id="q" type="search" placeholder="Search films" aria-label="Search films" autocomplete="off">
+    <button id="all" type="button">All films</button>
+  </header>
+  <main>
+    <h2 id="heading">Open Movies</h2>
+    <div id="grid" class="grid"></div>
+    <p id="empty" hidden>Nothing found.</p>
+    <p class="credit" id="credit"></p>
+  </main>
+  <div id="player" hidden>
+    <video id="video" playsinline></video>
+    <div class="bar"><b id="now"></b><span>OK: play or pause · Left/Right: 10 s · Back: close</span></div>
+  </div>
+  <!-- PULSE's D-pad helper: arrows move focus, Enter presses, the first element is focused. -->
+  <script src="/web/js/dpad.js"></script>
+  <script src="static/app.js"></script>
+</body>
+</html>

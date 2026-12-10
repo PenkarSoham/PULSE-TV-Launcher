@@ -29,7 +29,51 @@ function openSearch(initial = '') {
   if (ui.stack.some(l => l.search)) return;
   const results = h('div', { class: 'results' });
   const chips = h('div', { class: 'chips' });
-  let timer, sequence = 0;
+  // source: 'all', or the id of an installed add-on that can be searched (direct_search).
+  let timer, sequence = 0, source = 'all';
+  /* One add-on's results, filled in when it answers. A slow add-on only delays its own row. */
+  const addonResults = (a, query, mine, single) => {
+    const title = h('h2', {}, single ? `Results in ${a.name}` : `In ${a.name}`);
+    const box = h('div', { class: 'addon-results' }, title, h('p', { class: 'empty' }, `Searching ${a.name}…`));
+    api(`/api/addons/${encodeURIComponent(a.id)}/search?q=${encodeURIComponent(query)}`, { quiet: true }).then(res => {
+      if (mine !== sequence || !box.isConnected) return;   // a newer search or another source replaced this one
+      const open = focusable({ class: 'chip', onclick: () => launch(a.id, res.search_url || a.search_url) }, icon('search'), `Open ${a.name} search`);
+      let body;
+      if (res.auth_required) body = [h('p', { class: 'empty' }, res.error || `${a.name} needs you to sign in.`),
+        row([focusable({ class: 'chip', onclick: () => launch(a.id, res.auth_url || a.search_url) }, icon('user'), `Verify ${a.name} session`)])];
+      else if (!res.ok) body = [h('p', { class: 'empty' }, res.error || `${a.name} could not search.`), row([open])];
+      else if (!res.results.length) body = [h('p', { class: 'empty' }, `Nothing found in ${a.name}.`), row([open])];
+      else body = [row(res.results.map(m => posterCard(m))), row([open])];
+      box.replaceChildren(title, ...body);
+    });
+    return box;
+  };
+  const render = (r, query, mine) => {
+    const addons = r.searchable_addons || [];
+    if (source !== 'all' && !addons.some(a => a.id === source)) source = 'all';
+    const section = (title, items) => items.length ? [h('h2', {}, title), row(items)] : [];
+    const pickSource = id => { source = id; render(r, query, mine); ui.focus($(`[data-source="${id}"]`, results), true); };
+    const sources = addons.length ? [h('h2', {}, 'Search in'), row([{ id: 'all', name: 'All' }, ...addons].map(a =>
+      focusable({ class: `chip ${source === a.id ? 'on' : ''}`, 'data-source': a.id, 'aria-pressed': String(source === a.id), onclick: () => pickSource(a.id) }, a.name)))] : [];
+    results._glide = null;
+    results.scrollTop = 0;
+    if (source !== 'all') {
+      const a = addons.find(x => x.id === source);
+      results.replaceChildren(...sources, addonResults(a, query, mine, true));
+      return;
+    }
+    results.replaceChildren(...[
+      ...sources,
+      ...section(t('apps'), r.apps.map(a => focusable({ class: 'chip', onclick: () => launch(a.id) }, a.name))),
+      ...section('Search inside', r.quick.map(q => focusable({ class: 'chip', onclick: () => launch(q.app, q.url) }, q.label))),
+      ...addons.map(a => addonResults(a, query, mine, false)),
+      ...section('Movies & series', r.titles.map(m => posterCard(m))),
+      ...section('YouTube', r.videos.map(m => posterCard(m))),
+    ]);
+    if (!r.titles.length && !r.videos.length) results.append(h('p', { class: 'empty' }, 'No matching titles. Try “Search inside” an app.'));
+    if (!r.has_keys.youtube) results.append(h('p', { class: 'empty' }, 'Add a YouTube API key in Settings to list videos here.'));
+    if (!r.has_keys.tmdb) results.append(h('p', { class: 'empty' }, 'Add a TMDB key in Settings to see where each title is streaming.'));
+  };
   const run = async query => {
     const mine = ++sequence;
     if (!query.trim()) { results.replaceChildren(h('p', { class: 'empty' }, 'Search movies, series, videos and apps across your services.')); chips.replaceChildren(); return; }
@@ -37,19 +81,9 @@ function openSearch(initial = '') {
     if (!results.querySelector('.row')) results.replaceChildren(h('p', { class: 'empty' }, 'Searching…'));
     const r = await api(`/api/search?q=${encodeURIComponent(query)}`);
     if (mine !== sequence || !r.ok) return;
+    results.removeAttribute('aria-busy');
     chips.replaceChildren(...r.suggestions.slice(0, 5).map(s => focusable({ class: 'chip', onclick: () => k.set(s) }, s)));
-    const section = (title, items) => items.length ? [h('h2', {}, title), row(items)] : [];
-    results._glide = null;
-    results.scrollTop = 0;
-    results.replaceChildren(...[
-      ...section(t('apps'), r.apps.map(a => focusable({ class: 'chip', onclick: () => launch(a.id) }, a.name))),
-      ...section('Search inside', r.quick.map(q => focusable({ class: 'chip', onclick: () => launch(q.app, q.url) }, q.label))),
-      ...section('Movies & series', r.titles.map(m => posterCard(m))),
-      ...section('YouTube', r.videos.map(m => posterCard(m))),
-    ]);
-    if (!r.titles.length && !r.videos.length) results.append(h('p', { class: 'empty' }, 'No matching titles. Try “Search inside” an app.'));
-    if (!r.has_keys.youtube) results.append(h('p', { class: 'empty' }, 'Add a YouTube API key in Settings to list videos here.'));
-    if (!r.has_keys.tmdb) results.append(h('p', { class: 'empty' }, 'Add a TMDB key in Settings to see where each title is streaming.'));
+    render(r, query, mine);
   };
   const k = keyboard({
     value: initial,
@@ -58,8 +92,13 @@ function openSearch(initial = '') {
   });
   const voice = focusable({ class: 'btn', onclick: async () => { const text = await dictate(); if (text) k.set(text.replace(/[.?!]$/, '')); } }, icon('mic'), 'Voice');
   const side = h('aside', { class: 'column search-side' }, k.box, k.keys, h('div', { class: 'buttons start' }, voice), chips);
-  // Right from the edge of the keyboard goes into the results.
+  // Up and down stay in the results column; right from the edge of the keyboard goes into the results.
   const onMove = (dir, el) => {
+    if ((dir === 'up' || dir === 'down') && results.contains(el)) {
+      const next = nearest(el, $$('[data-f]', results).filter(e => e.offsetWidth > 0), dir);
+      if (next) ui.focus(next);
+      return true;
+    }
     if (dir !== 'right' || !side.contains(el) || nearest(el, $$('[data-f]', side), dir)) return false;
     const y = layoutRect(el).top, cards = $$('.rail > :first-child', results);
     const target = cards.sort((a, b) => Math.abs(layoutRect(a).top - y) - Math.abs(layoutRect(b).top - y))[0];
@@ -262,11 +301,18 @@ function voiceRows() {
 function restartPrompt(what) {
   confirmDialog('Restart PULSE?', `${what}. PULSE has to restart to load add-ons. It takes about half a minute.`, 'Restart now', () => post('/api/restart-pulse'));
 }
-function offerAddon(token, m, requirements = []) {
+/* action: install | update (a newer version replaces the installed one and its data) | same | older (refused). */
+function offerAddon(token, m, requirements = [], action = 'install', installed = null) {
   if (ui.stack.some(l => l.addonOffer)) return;
   const note = (text, cls) => text ? h('p', { class: cls }, text) : null;
-  const layer = sheet(`Install “${m.name}”?`, `Version ${m.version}`, h('div', {},
+  if (action === 'same' || action === 'older') {
+    return sheet(`${m.name} is already installed`, action === 'same' ? `Version ${m.version} is installed.` : `A newer version (${installed}) is installed.`,
+      h('div', { class: 'buttons' }, focusable({ class: 'btn', 'data-autofocus': true, onclick: () => ui.close(ui.top) }, t('done'))), { addonOffer: true });
+  }
+  const update = action === 'update';
+  const layer = sheet(update ? `Update “${m.name}”?` : `Install “${m.name}”?`, update ? `Version ${installed} → ${m.version}` : `Version ${m.version}`, h('div', {},
     note(m.description),
+    note(update ? 'Updating installs a fresh copy: the old version and everything it saved on this TV box (sign-ins, history, settings) are deleted.' : '', 'warn'),
     note(m.capabilities.length ? `It can: ${m.capabilities.map(c => c.replace(/_/g, ' ')).join(', ')}.` : ''),
     note(requirements.length ? `It installs these Python packages: ${requirements.join(', ')}.` : ''),
     note('An add-on is a program that runs on this TV box with the same access as PULSE. Install add-ons only from people you trust.', 'warn'),
@@ -274,11 +320,11 @@ function offerAddon(token, m, requirements = []) {
       focusable({ class: 'btn', 'data-autofocus': true, onclick: () => ui.close(layer) }, t('cancel')),
       focusable({ class: 'btn', onclick: async () => {
         ui.close(layer);
-        toast('Installing…');
+        toast(update ? 'Updating…' : 'Installing…');
         const r = await post('/api/addons/install', { token });
         if (!r.ok) return toast(r.error || 'Could not install');
-        restartPrompt(`${m.name} is installed`);
-      } }, 'Install'))), { addonOffer: true });
+        restartPrompt(update ? `${m.name} is updated to ${m.version}` : `${m.name} is installed`);
+      } }, update ? t('update') : 'Install'))), { addonOffer: true });
 }
 async function pickAddonFile() {
   const r = await api('/api/addons/packages');
@@ -286,7 +332,7 @@ async function pickAddonFile() {
   menu('Choose an add-on', r.packages.map(p => ({ label: p.name, glyph: 'apps', run: async () => {
     const i = await post('/api/addons/inspect', { path: p.path });
     if (!i.ok) return toast(i.error || 'That file cannot be used');
-    offerAddon(i.token, i.manifest, i.requirements);
+    offerAddon(i.token, i.manifest, i.requirements, i.action, i.installed_version);
   } })));
 }
 function addonMenu(a) {
@@ -547,7 +593,8 @@ const CATEGORIES = {
     return [
       ...group('Health', info('Temperature', `${r.temperature} °C`), info('Memory', `${(r.memory.used / 2 ** 30).toFixed(1)} of ${(r.memory.total / 2 ** 30).toFixed(1)} GB`),
         link('Recent apps and memory', () => post('/api/action', { action: 'recents' })),
-        button('Run system integrity check', async () => { await post('/api/integrity/start'); showIntegrity(); })),
+        button('Run system integrity check', async () => { await post('/api/integrity/start'); showIntegrity(); }),
+        toggle('Check after a failed shutdown', 'integrity_check', 'After a power cut or a shutdown that was not done with PULSE, check the system on the next start')),
       ...group('Backup', button('Back up settings', async () => { const b = await post('/api/backup'); if (b.ok) toast(`Saved to ${b.path}`); }, 'Writes to Downloads. API keys are not included.'),
         button('Restore from backup', () => confirmDialog('Restore settings?', 'Replaces apps, layout and settings with pulse-settings.json from Downloads.', 'Restore', async () => { const x = await post('/api/restore'); if (x.ok) { toast('Restored'); refresh(); } }))),
       ...group('Setup', link('Run setup assistant again', openSetup)),

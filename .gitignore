@@ -23,3 +23,7 @@ remote/node_modules/
 remote/android/
 remote/package-lock.json
 dist/
+
+# Add-ons under development (loaded by PULSE from addons/<id>/) and packed add-ons
+/addons/
+*.pulseaddon

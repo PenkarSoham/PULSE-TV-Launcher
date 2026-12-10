@@ -1,0 +1,29 @@
+/* Part of PULSE TV Launcher. Copyright 2026 Soham Penkar.
+   SPDX-License-Identifier: Apache-2.0 */
+/* Sized for a TV seen from the sofa. Only transform, opacity and colour change on focus: the Raspberry Pi
+   cannot redraw blur or filters at 60 frames per second. */
+:root { color-scheme: dark; font-size: clamp(14px, 1.15vw, 24px); }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: #0b0d12; color: #f2f4f8; font-family: system-ui, sans-serif; }
+header { display: flex; align-items: center; gap: 1.2rem; padding: 2.2rem 3.5rem 1rem; }
+.logo { width: 3rem; height: 3rem; }
+h1 { font-size: 2rem; margin: 0; flex: 1; }
+h2 { font-size: 1.3rem; font-weight: 600; color: #aeb4c2; margin: 1rem 0 1.2rem; }
+main { padding: 0 3.5rem 3rem; }
+input, button { font: inherit; color: inherit; }
+#q { width: 22rem; padding: .7rem 1.1rem; border-radius: 2rem; border: 2px solid #2a2f3a; background: #161a22; }
+#all { padding: .7rem 1.3rem; border-radius: 2rem; border: 2px solid #2a2f3a; background: #161a22; cursor: pointer; }
+#q:focus, #all:focus { border-color: #fff; outline: none; background: #232838; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, 13rem); gap: 1.6rem; }
+.card { display: flex; flex-direction: column; gap: .6rem; padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
+        transition: transform .16s ease; }
+.card img { width: 13rem; height: 19.5rem; border-radius: .8rem; object-fit: cover; border: 3px solid transparent; transition: border-color .16s; }
+.card span { font-size: 1.05rem; padding: 0 .2rem; }
+.card:focus { outline: none; transform: scale(1.06); }
+.card:focus img { border-color: #fff; }
+#empty, .credit { color: #8a90a0; }
+.credit { margin-top: 3rem; font-size: .85rem; }
+#player { position: fixed; inset: 0; background: #000; display: flex; flex-direction: column; }
+#player[hidden] { display: none; }
+#player video { flex: 1; width: 100%; min-height: 0; background: #000; }
+.bar { display: flex; justify-content: space-between; padding: .8rem 2rem; color: #c9cdd6; font-size: .95rem; }
