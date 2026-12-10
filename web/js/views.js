@@ -523,7 +523,9 @@ const CATEGORIES = {
     return [
       button('Check for updates', async () => { await post('/api/updates/check'); toast('Checking…'); setTimeout(renderSettings, 12000); }, r.error || (r.checked ? `Last checked ${new Date(r.checked * 1000).toLocaleString()}` : ''), r.checking ? 'Checking…' : ''),
       link('System packages', () => showUpdatePrompt(r, true), r.helper ? '' : 'Run ./install.sh once to enable installing', `${r.packages.length} available`),
-      button('PULSE app', () => r.app.behind ? confirmDialog('Update PULSE?', r.app.log.join(' · '), t('update'), () => { post('/api/updates/app'); toast('Updating PULSE; it restarts when finished.'); }) : toast(r.app.error || 'PULSE is up to date'), r.app.error, r.app.behind ? `${r.app.behind} new` : 'Up to date'),
+      button('PULSE app', () => showAppUpdate(r, true), r.app.error || `This TV box has ${r.app.current}`, r.app.latest ? `${r.app.latest.name}${r.app.compulsory ? ' · required' : ''}` : 'Up to date'),
+      choice('Update channel', P.settings.update_channel, [['releases', 'Stable releases'], ['debug-releases', 'Debug releases (early builds)']],
+        v => set('update_channel', v).then(() => post('/api/updates/check')).then(() => setTimeout(renderSettings, 6000)), 'Debug releases are pre-releases for testing'),
       toggle('Check automatically', 'update_check'),
       r.reboot_required && button('Restart to finish updating', () => post('/api/power', { action: 'restart' })),
     ].filter(Boolean);

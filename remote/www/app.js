@@ -378,7 +378,14 @@ async function loadSystem() {
     const r = await send('/api/updates/apply');
     if (r.ok) loadSystem();
   }));
-  if (u.app.behind) rows.push(action(`Update PULSE (${u.app.behind} new)`, () => send('/api/updates/app')));
+  const latest = u.app.latest;
+  rows.push(line('PULSE', latest ? `${u.app.current || ''} → ${latest.name}${u.app.compulsory ? ' (required)' : ''}` : `${u.app.current || ''} · up to date`));
+  if (u.app.error) rows.push(line('PULSE update', u.app.error));
+  if (latest) rows.push(action(`Update PULSE to ${latest.name}`, async () => {
+    if (!confirm(`Install ${latest.name}? PULSE restarts when it is finished.`)) return;
+    const r = await send('/api/updates/app');
+    if (r.ok) toast('Updating PULSE…');
+  }));
   if (u.reboot_required) rows.push(line('Restart needed', 'to finish updating'));
   rows.push(action('Check for updates', async () => { await send('/api/updates/check'); toast('Checking…'); setTimeout(loadSystem, 12000); }));
   $('#updates').replaceChildren(...rows);

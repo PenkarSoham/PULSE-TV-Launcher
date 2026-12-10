@@ -92,6 +92,62 @@ function showUpdateProgress() {
   };
   update();
 }
+/* ---------- PULSE updates (GitHub releases) ---------- */
+/* Optional updates can wait; a compulsory one locks the launcher and installs itself after a countdown. */
+let appLayer = null;
+function showAppUpdate(r, manual) {
+  const a = r.app, L = a.latest;
+  if (!L) { if (manual) toast(a.error || `PULSE is up to date (${a.current})`); return; }
+  if (appLayer) return;
+  const required = a.required;
+  const body = h('div', { class: 'scroll' });
+  let timer = null, left = 60, button = null;
+  const layer = appLayer = ui.open(h('div', { class: 'sheet wide' },
+    h('h1', {}, required ? 'Required PULSE update' : 'PULSE update available'), body),
+  { cls: required ? 'solid' : '', locked: required, onClose: () => { appLayer = null; clearInterval(timer); } });
+  const watch = async () => {
+    const s = await api('/api/updates', { quiet: true });
+    if (appLayer !== layer) return;
+    if (s.ok && s.app.current === L.tag) return location.reload();
+    if (s.ok && !s.app.busy && s.app.error) return draw(s.app.error);
+    setTimeout(watch, 2000);
+  };
+  const install = async () => {
+    clearInterval(timer);
+    body.replaceChildren(h('p', {}, `Installing ${L.name}. Do not switch off or unplug the Raspberry Pi.`),
+      h('p', {}, 'PULSE restarts by itself when the update is in.'));
+    const res = await post('/api/updates/app');
+    if (!res.ok) return draw(res.error || 'The update could not start');
+    setTimeout(watch, 2500);
+  };
+  const draw = error => {
+    clearInterval(timer);
+    button = focusable({ class: 'btn primary', 'data-autofocus': true, onclick: install }, error ? 'Try again' : t('update'));
+    body.replaceChildren(...[
+      h('p', {}, required ? `${L.name} is required. PULSE may not work correctly until it is installed.`
+        : `${L.name} is ready to install. This TV box has ${a.current}.`),
+      error ? h('p', { style: 'color:#ff8a8a' }, error) : null,
+      L.notes ? h('p', { style: 'font-size:.9rem;white-space:pre-line' }, L.notes.slice(0, 700)) : null,
+      h('div', { class: 'buttons' }, ...[
+        required ? null : focusable({ class: 'btn', onclick: () => { sessionStorage.setItem(`pulse_app_later_${L.tag}`, '1'); ui.close(layer); } }, t('later')),
+        button].filter(Boolean)),
+    ].filter(Boolean));
+    ui.focusFirst();
+    if (required && !error) {
+      const tick = () => { button.textContent = `${t('update')} (${left})`; if (left-- <= 0) install(); };
+      tick();
+      timer = setInterval(tick, 1000);
+    }
+  };
+  draw(a.error && required ? a.error : '');
+}
+function maybeAskAppUpdate(r) {
+  const a = r.app;
+  if (!a?.latest || !P.settings.setup_done || integrityLayer || progressLayer || appLayer) return;
+  if (a.required) { if (ambientLayer) setAmbient(false); return showAppUpdate(r); }
+  if (sessionStorage.getItem(`pulse_app_later_${a.latest.tag}`) || ui.top || ambientLayer) return;
+  showAppUpdate(r);
+}
 let asked = false;
 function maybeAskUpdate(status) {
   if (asked || sessionStorage.getItem('pulse_update_asked') || !P.settings.setup_done || integrityLayer || ui.top || ambientLayer) return;
@@ -257,6 +313,7 @@ const HANDLERS = {
   paired: () => { if (pairLayer) ui.close(pairLayer); toast('Phone paired'); renderSettings(); },
   ambient: e => setAmbient(e.on),
   updates: () => api('/api/updates', { quiet: true }).then(r => r.ok && maybeAskUpdate(r)),
+  app_update: () => api('/api/updates', { quiet: true }).then(r => r.ok && maybeAskAppUpdate(r)),
 };
 let seq = -1, wasHome = true;
 async function poll() {
@@ -274,7 +331,7 @@ function route() {
   const [name, ...rest] = location.hash.slice(1).split('/');
   if (!name) return;
   history.replaceState(null, '', location.pathname);
-  if (integrityLayer || progressLayer || ui.stack.some(l => l.setup)) return;
+  if (integrityLayer || progressLayer || appLayer?.locked || ui.stack.some(l => l.setup)) return;
   setAmbient(false);
   ui.closeAll();
   if (name === 'search') openSearch(rest.length ? decodeURIComponent(rest.join('/')) : '');
@@ -291,7 +348,7 @@ async function afterBoot() {
   const r = await api('/api/updates', { quiet: true });
   if (!r.ok) return;
   if (r.progress.state === 'running') showUpdateProgress();
-  else maybeAskUpdate(r);
+  else { maybeAskAppUpdate(r); maybeAskUpdate(r); }
 }
 
 async function start() {

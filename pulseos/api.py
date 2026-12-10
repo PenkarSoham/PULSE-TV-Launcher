@@ -34,7 +34,8 @@ ENUMS = {"appearance": ("scenes", "classic"), "scene": tuple(wallpapers.SCENES),
          "clock_size": ("big", "small"), "clock_align": ("auto", "left", "center", "right"),
          "navigation_mode": ("spatial", "air_mouse"), "volume_mode": ("standard", "slow", "single"),
          "weather_provider": ("open-meteo", "met-norway", "wttr"), "units": ("metric", "imperial"),
-         "panel_background": ("blur", "clear"), "power_action": ("menu", "screen_off", "tv_off", "sleep")}
+         "panel_background": ("blur", "clear"), "power_action": ("menu", "screen_off", "tv_off", "sleep"),
+         "update_channel": ("releases", "debug-releases")}
 RANGES = {"dock_scale": (50, 150), "dock_rows": (1, 3), "air_speed": (10, 120), "repeat_delay": (150, 1500),
           "repeat_interval": (40, 600), "idle_minutes": (1, 120), "screen_off_minutes": (0, 240), "prayer_method": (0, 23)}
 
@@ -748,6 +749,9 @@ def update_action(verb):
     elif verb == "snooze":
         updates.snooze(body().get("hours", 24))
     elif verb == "app":
+        if not updates.app.get("latest"):
+            return fail("PULSE is up to date", 409)
+        updates.app["error"] = ""
         core.spawn(updates.apply_app, hooks["restart"], name="app-update")
     else:
         return fail("Unknown action", 404)

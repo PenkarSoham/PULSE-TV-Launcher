@@ -192,6 +192,7 @@ DEFAULT_SETTINGS = {
     "inputs": {},                      # phys address -> {"name": str, "hidden": bool}
     "cec_turn_on_tv": True,
     "update_check": True,
+    "update_channel": "releases",     # releases (stable) | debug-releases (also pre-releases)
     "update_snooze_until": 0,
     "agent": {"speak": True, "wake_word": False, "voice": "en-IN-PrabhatNeural",
               "voice_engine": "natural",   # natural (offline Piper) | online (Microsoft)

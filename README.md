@@ -72,14 +72,20 @@ PULSE opens after the reboot, and a setup assistant asks for your language, prof
 
 ### Update
 
+PULSE checks this repository's GitHub releases and downloads a new version by itself. Optional updates are offered and can
+wait; a compulsory update locks the TV until it is installed. Choose **Stable** or **Debug** releases in
+**Settings > Updates > Update channel**, or install from **Settings > Updates > PULSE app** or the phone app.
+Branches, publishing and compulsory updates are explained in [docs/RELEASES.md](docs/RELEASES.md).
+
+To update by hand:
+
 ```sh
 cd ~/pulse_app
-git pull
+git fetch --tags
+git checkout v2.1.0   # the release you want
 ./install.sh
 sudo reboot
 ```
-
-You can also update from the TV: **Settings > Updates > PULSE app**.
 
 ### Uninstall
 
@@ -120,7 +126,7 @@ Remotes differ. Use **Settings > Remote > Change a button** to assign any button
 
 ## Phone remote
 
-**Android APK:** download it from this repository's **Releases** page when a release is available. GitHub Actions builds it: each run of **Actions > Android remote APK** keeps it as the `pulse-remote-apk` artifact (you must be signed in to GitHub), and pushing a tag such as `v2.0.0` attaches it to a release.
+**Android APK:** download it from this repository's **Releases** page when a release is available. GitHub Actions builds it: each run of **Actions > Android remote APK** keeps it as the `pulse-remote-apk` artifact (you must be signed in to GitHub), and every release published from the `releases` or `debug-releases` branch includes it.
 
 By default the APK is a debug build, signed with a new key on each run, so updating means uninstalling first. For installable updates add these repository secrets:
 

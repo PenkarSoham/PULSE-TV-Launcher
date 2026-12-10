@@ -1,0 +1,53 @@
+# Part of PULSE TV Launcher. Copyright 2026 Soham Penkar.
+# SPDX-License-Identifier: Apache-2.0
+# Pushing to "releases" publishes a stable release; pushing to "debug-releases" publishes a pre-release.
+# PULSE on each TV box checks these releases (Settings > Updates). See docs/RELEASES.md.
+name: Release
+
+on:
+  push:
+    branches: [releases, debug-releases]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    uses: ./.github/workflows/ci.yml
+
+  apk:
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+    permissions:
+      contents: write
+
+  publish:
+    needs: [tests, apk]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: pulse-remote-apk
+          path: dist
+      - name: Work out the version
+        id: release
+        run: python3 tools/release_meta.py "$GITHUB_REF_NAME" "$GITHUB_RUN_NUMBER" notes.md >> "$GITHUB_OUTPUT"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          TITLE: ${{ steps.release.outputs.title }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
+        run: |
+          if [ "$PRERELEASE" = true ]; then kind=--prerelease; else kind=--latest; fi
+          gh release create "$TAG" dist/*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$TITLE" --notes-file notes.md $kind
