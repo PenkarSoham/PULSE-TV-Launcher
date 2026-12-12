@@ -7,8 +7,8 @@ Turn it on in **Settings > TV backlight**. Colour data travels over UDP.
 
 | Type | What it is | Usual UDP port |
 |---|---|---|
+| WLED (default) | WLED realtime UDP (DRGB / DNRGB). Set the strip length in WLED to the same total | 21324 |
 | PULSE ESP32 board | Session over HTTP (port 5000), frames over UDP; needs the board's `TV_TOKEN` | 4048 |
-| WLED | WLED realtime UDP (DRGB / DNRGB). Set the strip length in WLED to the same total | 21324 |
 | DDP | ESPixelStick, Pixelblaze, Falcon, WLED | 4048 |
 | E1.31 / sACN | Unicast, 170 LEDs per universe from universe 1 | 5568 |
 | Raw RGB | Three bytes per LED in one datagram (own sketches, Hyperion `udpraw` receivers) | 19446 |

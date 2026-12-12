@@ -515,7 +515,7 @@ const CATEGORIES = {
         flag('Sync lights with the picture', a.enabled, () => set({ enabled: !a.enabled })),
         info('Status', r.status.fps ? `${state} · ${r.status.fps}/s` : state, r.status.message)),
       ...group('Light controller',
-        opt('Type', 'output', [['pulse_esp', 'PULSE ESP32 board'], ['wled', 'WLED'], ['ddp', 'DDP (ESPixelStick, Pixelblaze)'], ['e131', 'E1.31 / sACN'], ['udpraw', 'Raw RGB over UDP']], 'Colours are sent over your network with UDP'),
+        opt('Type', 'output', [['wled', 'WLED'], ['pulse_esp', 'PULSE ESP32 board'], ['ddp', 'DDP (ESPixelStick, Pixelblaze)'], ['e131', 'E1.31 / sACN'], ['udpraw', 'Raw RGB over UDP']], 'Colours are sent over your network with UDP'),
         text('Address', a.host, v => set({ host: v }), { desc: 'IP address or name, for example 192.168.1.50' }),
         esp && text('Token', '', async v => { await post('/api/ambilight/token', { token: v }); renderSettings(); }, { password: true, desc: r.token_set ? 'Saved · enter again to change it' : 'Not set. It is TV_TOKEN in the board’s web_config.py' }),
         !esp && number('UDP port', 'port', '0 uses the usual port for this type')),

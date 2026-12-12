@@ -204,7 +204,7 @@ DEFAULT_SETTINGS = {
               "model": "openai/gpt-oss-20b", "vision_model": "", "stt_model": "whisper-large-v3-turbo"},
     "ambient": {"style": "dynamic", "interval": 20},   # dynamic | wallpapers | scenes | aurora
     "ambilight": {"enabled": False,     # LED strip behind the TV following the picture (see docs/AMBILIGHT.md)
-                  "output": "pulse_esp", "host": "esp32-tv.local", "port": 0,   # 0 = the usual port
+                  "output": "wled", "host": "wled.local", "port": 0,   # 0 = the usual port
                   "source": "screen", "video_device": "/dev/video0", "listen_port": 19446,
                   "leds_top": 49, "leds_right": 25, "leds_bottom": 49, "leds_left": 25,
                   "start": "top_left", "direction": "cw", "bottom_gap": 0, "color_order": "rgb",

@@ -34,7 +34,7 @@ BAR_LIMIT = 0.25            # never look further than this into the picture for 
 BAR_SETTLE = 0.6            # seconds a wider bar must persist before the sample zone moves inwards
 TAU = {"off": 0.0, "low": 0.05, "medium": 0.11, "high": 0.28}
 EXIT_FATAL = 2              # wrong token or bad settings: starting again would not help
-DEFAULTS = {"output": "pulse_esp", "host": "esp32-tv.local", "port": 0, "source": "screen", "video_device": "/dev/video0",
+DEFAULTS = {"output": "wled", "host": "wled.local", "port": 0, "source": "screen", "video_device": "/dev/video0",
             "listen_port": 19446, "leds_top": 49, "leds_right": 25, "leds_bottom": 49, "leds_left": 25,
             "start": "top_left", "direction": "cw", "bottom_gap": 0, "color_order": "rgb", "depth": 10,
             "black_bars": True, "brightness": 100, "saturation": 120, "gamma": 22, "smooth": "medium", "fps": 25}
@@ -712,7 +712,7 @@ def run(cfg, commands, report, stop, output=None, source=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--test", action="store_true", help="light the layout test instead of the screen")
-    parser.add_argument("--host", default=os.environ.get("ESP_TV_HOST", DEFAULTS["host"]))
+    parser.add_argument("--host", default=os.environ.get("ESP_TV_HOST", "esp32-tv.local"))
     parser.add_argument("--id-file", type=Path, default=Path.home() / ".config/esp-tv/id")
     parser.add_argument("--seconds", type=float, help="stop after this long")
     args = parser.parse_args()
@@ -725,7 +725,7 @@ def main():
         args.id_file.parent.mkdir(parents=True, exist_ok=True)
         if not args.id_file.exists():
             args.id_file.write_text(str(uuid.uuid4()))
-        cfg = {**DEFAULTS, "host": args.host, "token": os.environ.get("ESP_TV_TOKEN", ""),
+        cfg = {**DEFAULTS, "output": "pulse_esp", "host": args.host, "token": os.environ.get("ESP_TV_TOKEN", ""),
                "tv_id": args.id_file.read_text().strip()}
         if args.test:
             commands.put({"test": args.seconds or 60})
