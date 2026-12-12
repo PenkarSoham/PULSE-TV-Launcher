@@ -24,7 +24,7 @@ say() { printf '\n== %s\n' "$1"; }
 if [ "$APT" -eq 1 ]; then
   say "Installing system packages"
   sudo apt-get update
-  sudo apt-get install -y cec-utils v4l-utils chromium mpg123 espeak-ng alsa-utils pulseaudio-utils \
+  sudo apt-get install -y cec-utils v4l-utils chromium mpg123 espeak-ng alsa-utils pulseaudio-utils ffmpeg \
     python3-venv python3-tk x11-xserver-utils xinput network-manager git \
     fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
   # DRM module for Prime Video and Netflix (Raspberry Pi OS repository only).

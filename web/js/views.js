@@ -495,6 +495,52 @@ const CATEGORIES = {
         { label: i.hidden ? 'Show' : 'Hide', glyph: 'eyeOff', run: () => save({ hidden: !i.hidden }) }]);
     }, i.port, i.hidden ? 'Hidden' : i.current ? 'PULSE' : ''));
   }),
+  backlight: category('monitor', () => 'TV backlight', 'LED strip behind the TV that follows the picture', async () => {
+    const r = await api('/api/ambilight', { quiet: true });
+    if (!r.ok) return [];
+    clearTimeout(backlightTimer);
+    backlightTimer = setTimeout(() => { if (settingsLayer?.category === 'backlight' && ui.top === settingsLayer) renderSettings(); }, 2000);
+    const a = P.settings.ambilight;
+    const set = patch => saveSettings({ ambilight: { ...P.settings.ambilight, ...patch } }).then(renderSettings);
+    const opt = (label, key, options, desc) => choice(label, a[key], options, v => set({ [key]: v }), desc);
+    const number = (label, key, desc) => text(label, String(a[key]), v => /^\d+$/.test(v) ? set({ [key]: Number(v) }) : toast('Enter a number'), { desc });
+    const sides = k => ({ leds_top: k[0], leds_right: k[1], leds_bottom: k[2], leds_left: k[3] });
+    const PRESETS = [[49, 25, 49, 25], [18, 12, 18, 12], [28, 17, 28, 17], [46, 26, 46, 26], [80, 45, 80, 45], [46, 26, 0, 26]];
+    const counts = [a.leds_top, a.leds_right, a.leds_bottom, a.leds_left];
+    const total = counts.reduce((x, y) => x + y, 0);
+    const state = { off: 'Off', running: 'Syncing', waiting: 'Waiting', error: 'Problem' }[r.status.state] || r.status.state;
+    const esp = a.output === 'pulse_esp', bridged = a.source === 'bridge';
+    return [
+      ...group('Sync',
+        flag('Sync lights with the picture', a.enabled, () => set({ enabled: !a.enabled })),
+        info('Status', r.status.fps ? `${state} · ${r.status.fps}/s` : state, r.status.message)),
+      ...group('Light controller',
+        opt('Type', 'output', [['pulse_esp', 'PULSE ESP32 board'], ['wled', 'WLED'], ['ddp', 'DDP (ESPixelStick, Pixelblaze)'], ['e131', 'E1.31 / sACN'], ['udpraw', 'Raw RGB over UDP']], 'Colours are sent over your network with UDP'),
+        text('Address', a.host, v => set({ host: v }), { desc: 'IP address or name, for example 192.168.1.50' }),
+        esp && text('Token', '', async v => { await post('/api/ambilight/token', { token: v }); renderSettings(); }, { password: true, desc: r.token_set ? 'Saved · enter again to change it' : 'Not set. It is TV_TOKEN in the board’s web_config.py' }),
+        !esp && number('UDP port', 'port', '0 uses the usual port for this type')),
+      ...group('Picture source',
+        opt('Source', 'source', [['screen', 'This TV box'], ['capture', 'HDMI capture card'], ['bridge', 'Hyperion / HyperHDR']], 'A capture card is for a set-top box or console plugged into it'),
+        a.source === 'capture' && choice('Capture card', a.video_device, r.devices.length ? r.devices.map(d => [d.path, d.name]) : [[a.video_device, 'None found']], v => set({ video_device: v })),
+        bridged && number('Listen on UDP port', 'listen_port', 'Set Hyperion’s LED device to udpraw, host 127.0.0.1, this port')),
+      ...group('LED layout',
+        choice('Preset', counts.join(), PRESETS.map(p => [p.join(), `${p.reduce((x, y) => x + y)} LEDs · ${p[2] ? `${p[0]} × ${p[1]}` : 'no bottom strip'}`]).concat(PRESETS.some(p => p.join() === counts.join()) ? [] : [[counts.join(), `${total} LEDs · custom`]]), v => set(sides(v.split(',').map(Number)))),
+        number('LEDs on top', 'leds_top'), number('LEDs on the right', 'leds_right'), number('LEDs on the bottom', 'leds_bottom'), number('LEDs on the left', 'leds_left'),
+        opt('First LED', 'start', [['top_left', 'Top left'], ['top_right', 'Top right'], ['bottom_right', 'Bottom right'], ['bottom_center', 'Bottom centre'], ['bottom_left', 'Bottom left']], 'Seen from the front of the TV'),
+        opt('Strip runs', 'direction', [['cw', 'Clockwise'], ['ccw', 'Anticlockwise']]),
+        number('Gap at the bottom', 'bottom_gap', 'LEDs left out in the middle, for a TV stand'),
+        !esp && opt('Colour order', 'color_order', ['rgb', 'grb', 'brg', 'rbg', 'gbr', 'bgr'].map(v => [v, v.toUpperCase()]), 'Change if red and green are swapped'),
+        button('Test layout', () => post('/api/ambilight/test').then(x => toast(x.ok ? 'Top red, right green, bottom blue, left yellow' : x.error)), 'Lights each side in its own colour for 10 seconds')),
+      ...(bridged ? [] : group('Picture',
+        flag('Skip black bars', a.black_bars, () => set({ black_bars: !a.black_bars }), 'Films with black borders: take the colour from the picture inside them'),
+        opt('Brightness', 'brightness', [20, 35, 50, 65, 80, 100].map(v => [v, `${v}%`])),
+        opt('Colour strength', 'saturation', [[100, 'Natural'], [120, 'Rich'], [150, 'Vivid'], [180, 'Very vivid']]),
+        opt('Smoothness', 'smooth', [['off', 'Off'], ['low', 'Quick'], ['medium', 'Smooth'], ['high', 'Very smooth']]),
+        opt('Updates per second', 'fps', [[15, '15 (lightest)'], [20, '20'], [25, '25'], [30, '30']], 'The PULSE ESP32 board takes at most 25'),
+        opt('Edge depth', 'depth', [[5, 'Thin'], [10, 'Normal'], [18, 'Deep']], 'How far into the picture each colour is taken from'),
+        opt('Gamma', 'gamma', [[10, 'Off'], [18, '1.8'], [22, '2.2'], [26, '2.6']], 'Higher gives deeper colours on the strip'))),
+    ];
+  }),
   agent: category('chat', () => 'Agent', 'Assistant, voice and API keys', () => [
     ...group('Assistant',
       link('Talk to PULSE Agent', openAgent),
@@ -627,7 +673,7 @@ async function chooseWallpapers(folderMode) {
     h('div', { class: 'scroll' }, list, h('div', { class: 'buttons' }, focusable({ class: 'btn primary', onclick: () => { ui.close(layer); paper({ files: [...selected], mode: selected.size ? 'custom' : 'scene' }); } }, t('done')))), { wide: true });
 }
 
-let settingsLayer = null;
+let settingsLayer = null, backlightTimer = null;
 function openSettings(start = 'appearance') {
   if (settingsLayer) return;
   const side = h('aside', { class: 'scroll nav' });

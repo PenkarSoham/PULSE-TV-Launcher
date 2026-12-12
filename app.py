@@ -57,8 +57,9 @@ def main():
 
     from waitress import create_server
 
-    from pulseos import addons, services, system, wallpapers
+    from pulseos import addons, cursor, services, system, wallpapers
     from pulseos.agent import wake
+    from pulseos.ambilight import controller as backlight
     from pulseos.api import app, hooks
     from pulseos.browser import browser
     from pulseos.cec import bridge
@@ -103,6 +104,7 @@ def main():
     core.spawn(services.monitor, stop, name="monitor")
     core.spawn(services.update_checker, stop, name="updates")
     core.spawn(wake.run, name="wake-word")
+    core.spawn(backlight.apply, name="ambilight-apply")
     if not args.no_cec:
         core.spawn(bridge.run, name="cec")
 
@@ -114,12 +116,15 @@ def main():
             timer = threading.Timer(60, close_splash)
             timer.daemon = True
             timer.start()
+            cursor.hide()
             core.spawn(browser.watch_connection, name="browser-watch")
             browser.supervise(lambda: stop.set())
     finally:
         stop.set()
         close_splash()
+        backlight.shutdown()
         bridge.shutdown()
+        cursor.show()
         system.close_native()
     return outcome["code"]
 

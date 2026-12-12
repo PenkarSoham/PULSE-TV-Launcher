@@ -203,6 +203,13 @@ DEFAULT_SETTINGS = {
               "effect_size": 40,           # its thickness in pixels on a 1080p screen (about 2 cm on a 43-inch TV)
               "model": "openai/gpt-oss-20b", "vision_model": "", "stt_model": "whisper-large-v3-turbo"},
     "ambient": {"style": "dynamic", "interval": 20},   # dynamic | wallpapers | scenes | aurora
+    "ambilight": {"enabled": False,     # LED strip behind the TV following the picture (see docs/AMBILIGHT.md)
+                  "output": "pulse_esp", "host": "esp32-tv.local", "port": 0,   # 0 = the usual port
+                  "source": "screen", "video_device": "/dev/video0", "listen_port": 19446,
+                  "leds_top": 49, "leds_right": 25, "leds_bottom": 49, "leds_left": 25,
+                  "start": "top_left", "direction": "cw", "bottom_gap": 0, "color_order": "rgb",
+                  "depth": 10, "black_bars": True, "brightness": 100, "saturation": 120,
+                  "gamma": 22, "smooth": "medium", "fps": 25},   # gamma is stored times ten
 }
 
 DEFAULT_APPS = [
@@ -225,7 +232,7 @@ settings = Store("settings", DEFAULT_SETTINGS)
 apps_store = Store("apps", DEFAULT_APPS)
 _first = default_profile()
 profiles = Store("profiles", {"active": _first["id"], "profiles": [_first]})
-secrets_store = Store("secrets", {"local_token": "", "devices": {}, "groq_key": "", "tmdb_key": "", "youtube_key": ""})
+secrets_store = Store("secrets", {"local_token": "", "devices": {}, "groq_key": "", "tmdb_key": "", "youtube_key": "", "tv_token": ""})
 if not secrets_store.data["local_token"]:
     secrets_store.update({"local_token": secrets.token_urlsafe(32)})
 for store in (settings, apps_store, profiles):

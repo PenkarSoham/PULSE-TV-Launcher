@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 from flask import Flask, Response, abort, g, jsonify, request, send_file, send_from_directory
 from werkzeug.utils import secure_filename
 
-from . import __version__, actions, addons, content, core, security, services, system, voice, wallpapers, widgets
+from . import __version__, actions, addons, ambilight, content, core, security, services, system, voice, wallpapers, widgets
 from .agent import LLMError, agent, wake
 from .browser import browser
 from .cec import bridge
@@ -69,6 +69,8 @@ def clean_settings(patch):
             if value.get("voice_engine") not in ("natural", "online"):
                 value["voice_engine"] = "natural"
             value["effect_size"] = max(10, min(120, value.get("effect_size", 40)))
+        if key == "ambilight":
+            value = ambilight.clean(core.settings.get()["ambilight"], value)
         if key == "ambient":
             value = {**core.settings.get()["ambient"], **value}
             if value.get("style") not in AMBIENT_STYLES or not isinstance(value.get("interval"), int) or isinstance(value["interval"], bool):
@@ -260,7 +262,10 @@ def poll():
 @app.post("/api/settings")
 def save_settings():
     patch = clean_settings(body())
+    changed = "ambilight" in patch and patch["ambilight"] != core.settings.get()["ambilight"]
     core.settings.update(patch)
+    if changed:
+        core.spawn(ambilight.controller.apply, name="ambilight-apply")
     if {"caffeine", "screen_off_minutes"} & patch.keys():
         core.spawn(system.configure_display, name="display")
     if "navigation_mode" in patch:
@@ -281,6 +286,26 @@ def save_keys():
     agent._models = []
     events.push("settings")
     return ok(keys={k: bool(core.api_key(k)) for k in ("groq", "tmdb", "youtube")})
+
+
+@app.get("/api/ambilight")
+def ambilight_status():
+    return ok(status=ambilight.controller.status(), token_set=bool(ambilight.token()), devices=ambilight.capture_devices())
+
+
+@app.post("/api/ambilight/token")
+def ambilight_token():
+    core.secrets_store.update({"tv_token": str(body().get("token", "")).strip()[:200]})
+    ambilight.controller.apply()
+    events.push("settings")
+    return ok(token_set=bool(ambilight.token()))
+
+
+@app.post("/api/ambilight/test")
+def ambilight_test():
+    if not ambilight.controller.test_layout():
+        return fail("Turn the light sync on first")
+    return ok()
 
 
 # ---------- apps and profiles ----------
@@ -1085,6 +1110,7 @@ def restore():
     if not valid_backup(data):
         return fail("This is not a valid PULSE backup")
     core.settings.update(clean_settings(data["settings"]))
+    core.spawn(ambilight.controller.apply, name="ambilight-apply")
     core.apps_store.edit(lambda d: d.__setitem__(slice(None), data["apps"]))
     core.profiles.edit(lambda d: d.update(data["profiles"]))
     events.push("settings")

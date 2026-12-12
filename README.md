@@ -38,6 +38,11 @@ Created by **Soham Penkar**. Open source under the [Apache License 2.0](#licence
 - **Cast** a photo or video from the phone. It is shown once and deleted from the TV box when you close it (or when the video ends); casts are never used as backgrounds.
 - **Safety**: integrity check after power loss, and update prompts with a progress screen.
 
+## TV backlight
+
+PULSE can make an LED strip behind the TV follow the picture, over UDP: WLED, DDP, E1.31, raw RGB or the
+PULSE ESP32 board, with black bars skipped. See [docs/AMBILIGHT.md](docs/AMBILIGHT.md).
+
 ## Requirements
 
 - Raspberry Pi 5 with Raspberry Pi OS with desktop (Trixie). This is what PULSE is tested on. Raspberry Pi 4 and Bookworm are expected to work but have not been tested.
