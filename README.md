@@ -154,7 +154,7 @@ Keep the keystore private and backed up.
 Hold OK for a long press (app menus, Continue Watching options); the microphone pauses PULSE's voice while you talk; the Agent tab shows
 Listening / Thinking / Speaking and the titles the agent found as posters you can tap; Settings has the voice (male or female), captions and
 the listening light; and **Settings → Add-ons → Send an add-on to the TV**. The Android app carries its own copy of the screen, so it needs the
-new build (version 2.2.0). The same remote in a phone browser at `http://<TV address>:5000/remote/` always matches the TV.
+new build (version 2.3.0). The same remote in a phone browser at `http://<TV address>:5000/remote/` always matches the TV.
 
 ## Voice, listening light and captions
 

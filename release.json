@@ -1,4 +1,4 @@
 {
   "compulsory": false,
-  "notes": "Search inside add-ons from PULSE's Search screen, add-on updates that install a fresh copy, a demo add-on with tools to create, check and pack add-ons, a setting for the integrity check after a failed shutdown, smoother air mouse, an ambient photos folder, and casts deleted after showing."
+  "notes": "TV backlight sync: an LED strip behind the TV follows the picture (Settings > TV backlight), for WLED, DDP, E1.31, raw UDP and the PULSE ESP32 board, with black bars in films skipped. The mouse pointer is now hidden while PULSE is on."
 }
