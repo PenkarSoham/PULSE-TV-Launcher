@@ -476,6 +476,7 @@ const CATEGORIES = {
       ...group('Navigation',
         pick('Mode on websites', 'navigation_mode', [['spatial', 'Spatial navigation'], ['air_mouse', 'Air mouse']]),
         nums('air_speed', 'Air mouse speed', [20, 30, 40, 55, 70, 90]),
+        toggle('Show mouse pointer', 'show_pointer', 'For a mouse or trackpad plugged into the Raspberry Pi. The air mouse has its own pointer'),
         pick('Held volume button', 'volume_mode', [['standard', 'Repeat'], ['slow', 'Repeat slowly'], ['single', 'One step per press']]),
         nums('repeat_delay', 'Delay before repeat', [250, 350, 500, 750], ' ms'),
         nums('repeat_interval', 'Repeat speed', [60, 90, 130, 200, 300], ' ms'),

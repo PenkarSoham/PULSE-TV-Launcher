@@ -1,4 +1,4 @@
 {
   "compulsory": false,
-  "notes": "TV backlight sync: an LED strip behind the TV follows the picture (Settings > TV backlight), for WLED, DDP, E1.31, raw UDP and the PULSE ESP32 board, with black bars in films skipped. The mouse pointer is now hidden while PULSE is on."
+  "notes": "New setting: Show mouse pointer (Settings > Remote). Turn it on to use a mouse or trackpad with PULSE; it is off by default."
 }

@@ -4,15 +4,27 @@
 
 The X server hides it only for as long as our connection is open, so it comes back by itself
 when PULSE exits, even after a crash. The air mouse draws its own pointer inside the page.
+Settings > Remote > "Show mouse pointer" leaves it visible, for a real mouse or trackpad.
 """
 import ctypes
 import ctypes.util
 import logging
 import os
+import threading
 
 log = logging.getLogger("pulse")
 
 _held = None
+_lock = threading.Lock()   # the setting is changed from web server threads
+
+
+def apply(visible):
+    """Follow the "Show mouse pointer" setting, at start and whenever it changes."""
+    with _lock:
+        if visible:
+            show()
+        else:
+            hide()
 
 
 def hide():

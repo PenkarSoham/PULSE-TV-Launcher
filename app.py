@@ -79,7 +79,11 @@ def main():
     def request_restart():
         core.spawn(finish, RESTART, name="restart")
 
-    hooks.update(ui_ready=close_splash, restart=request_restart)
+    def apply_pointer():
+        if not args.no_browser:   # without PULSE on the TV, the pointer is left alone
+            cursor.apply(core.settings.get()["show_pointer"])
+
+    hooks.update(ui_ready=close_splash, restart=request_restart, pointer=apply_pointer)
     server = create_server(app, host=os.environ.get("PULSE_HOST", "0.0.0.0"), port=core.PORT, threads=12,
                            max_request_body_size=1024 * 1024 * 1024, ident="PULSE")
     core.spawn(server.run, name="http")
@@ -116,7 +120,7 @@ def main():
             timer = threading.Timer(60, close_splash)
             timer.daemon = True
             timer.start()
-            cursor.hide()
+            apply_pointer()
             core.spawn(browser.watch_connection, name="browser-watch")
             browser.supervise(lambda: stop.set())
     finally:

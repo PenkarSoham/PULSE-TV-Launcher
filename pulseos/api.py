@@ -25,7 +25,7 @@ from .updates import updates
 
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
-hooks = {"ui_ready": lambda: None, "restart": lambda: None}
+hooks = {"ui_ready": lambda: None, "restart": lambda: None, "pointer": lambda: None}
 
 PUBLIC = {"/api/ping", "/api/pair"}
 VIDEO = (".mp4", ".webm", ".mkv", ".mov")
@@ -271,6 +271,8 @@ def save_settings():
     if "navigation_mode" in patch:
         from .remote_input import mouse
         mouse.hide()
+    if "show_pointer" in patch:
+        hooks["pointer"]()
     if "agent" in patch:
         chosen = core.settings.get()["agent"]
         if chosen["voice_engine"] == "natural":
@@ -1111,6 +1113,7 @@ def restore():
         return fail("This is not a valid PULSE backup")
     core.settings.update(clean_settings(data["settings"]))
     core.spawn(ambilight.controller.apply, name="ambilight-apply")
+    hooks["pointer"]()
     core.apps_store.edit(lambda d: d.__setitem__(slice(None), data["apps"]))
     core.profiles.edit(lambda d: d.update(data["profiles"]))
     events.push("settings")

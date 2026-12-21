@@ -131,6 +131,8 @@ Netflix, Prime Video and other services need your own account; sign in once insi
 
 Remotes differ. Use **Settings > Remote > Change a button** to assign any button.
 
+The mouse pointer is hidden while PULSE is on. To use a mouse or trackpad, turn on **Settings > Remote > Show mouse pointer**.
+
 ## Phone remote
 
 **Android APK:** download it from this repository's **Releases** page when a release is available. GitHub Actions builds it: each run of **Actions > Android remote APK** keeps it as the `pulse-remote-apk` artifact (you must be signed in to GitHub), and every release includes it (rebuilt only when the phone app changed).

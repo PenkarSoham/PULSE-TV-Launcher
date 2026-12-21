@@ -168,6 +168,7 @@ DEFAULT_SETTINGS = {
     "search_button": True,
     "navigation_mode": "spatial",      # spatial | air_mouse
     "air_speed": 40,
+    "show_pointer": False,             # show the mouse pointer on the TV while PULSE is on
     "repeat_delay": 350,
     "repeat_interval": 90,
     "volume_mode": "standard",         # standard | slow | single
