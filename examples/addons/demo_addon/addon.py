@@ -9,6 +9,7 @@ It shows every part of the add-on contract (docs/ADDONS.md) in one place, so cop
 * GET  /api/search    the search contract PULSE's Search screen uses (direct_search)
 * GET  /api/catalog   everything, for the page's first screen
 * POST /api/progress  the page reports playback; the add-on keeps it and tells PULSE (Continue Watching)
+* POST /api/now       what is playing, for the phone remote (core.report_player); /api/now/clear when it closes
 * GET  /poster/<id>.svg  generated posters, so the demo ships no pictures
 
 Nothing here knows its own id: it is read from manifest.json, so a copy only needs a new manifest.
@@ -95,7 +96,8 @@ def make_addon(prefix, core=None, data_dir=None):
     @bp.get("/api/catalog")
     def catalog():
         return jsonify(ok=True, attribution=CATALOG["attribution"],
-                       results=[{**as_result(i, request.host_url), "video": i["video"], "resume": progress.get(i["id"]).get("position", 0)}
+                       results=[{**as_result(i, request.host_url), "video": i["video"], "qualities": i.get("qualities") or {"720p": i["video"]},
+                                "resume": progress.get(i["id"]).get("position", 0)}
                                 for i in CATALOG["items"]])
 
     @bp.post("/api/progress")
@@ -115,6 +117,31 @@ def make_addon(prefix, core=None, data_dir=None):
                 "id": item["id"], "title": item["title"], "type": item["type"], "catalog": item["catalog"],
                 "poster": f"http://127.0.0.1:{core.PORT}{prefix}/poster/{item['id']}.svg",
                 "position": position, "duration": duration, "url": play_url(item, f"http://127.0.0.1:{core.PORT}")})
+        return jsonify(ok=True)
+
+    @bp.post("/api/now")
+    def now():
+        """The page says where its player is; the add-on adds what it knows about the title and tells PULSE."""
+        body = request.get_json(silent=True) or {}
+        item = ITEMS.get(str(body.get("id", "")))
+        if not item:
+            return jsonify(ok=False, error="Unknown film"), 404
+        if core is not None:
+            episode = item.get("episode") or {}
+            state = {k: body.get(k) for k in ("position", "duration", "playing", "speed", "speeds", "audio", "audios",
+                                              "quality", "qualities", "subtitles", "subtitle_options")}
+            try:
+                core.report_player({**state, "kind": "episode" if episode else "movie", "title": item["title"],
+                                    "show": episode.get("show"), "season": episode.get("season"),
+                                    "episode": episode.get("episode"), "poster": f"{prefix}/poster/{item['id']}.svg"})
+            except ValueError as e:
+                return jsonify(ok=False, error=str(e)), 400
+        return jsonify(ok=True)
+
+    @bp.post("/api/now/clear")
+    def now_clear():
+        if core is not None:
+            core.clear_player()
         return jsonify(ok=True)
 
     @bp.get("/poster/<item_id>.svg")

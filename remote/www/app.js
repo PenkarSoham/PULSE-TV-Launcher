@@ -7,7 +7,7 @@ const store = {
   get: key => { try { return localStorage.getItem(key) || ''; } catch { return ''; } },
   set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } },
 };
-const APP_VERSION = '2.5.0';   // this app's version: keep equal to "version" in remote/package.json
+const APP_VERSION = '2.6.0';   // this app's version: keep equal to "version" in remote/package.json
 const servedByTv = location.pathname.startsWith('/remote');
 let base = store.get('pulse_base');
 let token = store.get('pulse_token');
@@ -125,6 +125,7 @@ async function poll() {
       seq = r.seq;
       online(true);
       $('#status').textContent = r.media.playing ? `Playing ${r.media.title}` : r.on_home ? 'On Home' : r.media.title || 'Connected';
+      showPlayer(r.player);
       for (const e of r.events) {
         if (e.kind === 'agent') chat(e.text, e.role);
         if (e.kind === 'agent_state') agentState(e.state);
@@ -170,6 +171,51 @@ function appButton(app) {
   return el('button', { onclick: () => send('/api/launch', { app: app.id }) }, face, el('span', { className: 'name', textContent: app.name }));
 }
 
+/* ---------- currently playing ---------- */
+let playerState = null, seeking = false;
+const clock = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(s % 60).padStart(2, '0')}`; };
+const TRACKS = { speed: 'speeds', audio: 'audios', quality: 'qualities', subtitles: 'subtitle_options' };
+function showPlayer(p) {
+  playerState = p || null;
+  const tab = $('[data-tab="now"]');
+  tab.hidden = !p;
+  if (!p) { if (tab.classList.contains('active')) $('[data-tab="remote"]').click(); return; }
+  $('#now-title').textContent = p.show || p.title;
+  const number = [p.season && `Season ${p.season}`, p.episode && `Episode ${p.episode}`].filter(Boolean).join(' · ');
+  $('#now-sub').textContent = p.kind === 'episode' ? [number, p.show && p.title].filter(Boolean).join(' · ') : p.kind === 'movie' ? 'Movie' : 'Video';
+  const poster = $('#now-poster');
+  const src = !p.poster ? '' : p.poster.startsWith('/') ? `${base}${p.poster}?t=${encodeURIComponent(token)}` : p.poster;
+  if (poster.dataset.src !== src) { poster.dataset.src = src; poster.hidden = !src; if (src) poster.src = src; }
+  if (!seeking) {
+    $('#now-seek').max = p.duration || 1;
+    $('#now-seek').value = p.position;
+    $('#now-seek').disabled = !p.duration;
+    $('#now-pos').textContent = clock(p.position);
+  }
+  $('#now-dur').textContent = p.duration ? clock(p.duration) : 'Live';
+  const play = $('#now-play');
+  play.replaceChildren(icon(p.playing ? 'pause' : 'play'));
+  for (const [name, key] of Object.entries(TRACKS)) {
+    const select = $(`[data-track="${name}"]`);
+    const options = name === 'speed' ? p.speeds.map(s => ({ id: String(s), label: `${s}×` })) : p[key];
+    select.closest('label').hidden = !options.length;
+    if (document.activeElement === select) continue;     // do not move the list while someone is choosing
+    const shape = JSON.stringify(options);
+    if (select.dataset.shape !== shape) { select.dataset.shape = shape; select.replaceChildren(...options.map(o => el('option', { value: o.id, textContent: o.label }))); }
+    select.value = String(p[name]);
+  }
+}
+async function control(command, value) {
+  const r = await send('/api/player/control', { command, value });
+  if (!r.ok) return;
+  setTimeout(async () => { const n = await api('/api/player', { quiet: true }); if (n.ok) showPlayer(n.player); }, 400);
+}
+$$('[data-player]').forEach(b => b.addEventListener('click', () => control(b.dataset.player, b.dataset.value === undefined ? undefined : Number(b.dataset.value))));
+$('#now-seek').addEventListener('input', e => { seeking = true; $('#now-pos').textContent = clock(e.target.value); });
+$('#now-seek').addEventListener('change', async e => { await control('seek', Number(e.target.value)); seeking = false; });
+$$('[data-track]').forEach(s => s.addEventListener('change', () => { control(s.dataset.track, s.dataset.track === 'speed' ? Number(s.value) : s.value); s.blur(); }));
+
 /* ---------- tabs ---------- */
 $$('[data-tab]').forEach(button => button.addEventListener('click', () => {
   $$('[data-tab]').forEach(b => b.classList.toggle('active', b === button));
@@ -210,14 +256,14 @@ const on = (selector, handler) => $$(selector).forEach(b => b.addEventListener('
 on('[data-action]', d => send('/api/action', { action: d.action }));
 on('[data-media]', d => send('/api/media', { command: d.media }));
 on('[data-seek]', d => send('/api/media', { command: 'seek', value: Number(d.seek) }));
-on('[data-volume]', async d => { const r = await send('/api/volume', { delta: Number(d.volume) }); if (r.ok) toast(`Volume ${r.volume.level}%`); });
+on('[data-volume]', d => send('/api/volume', { delta: Number(d.volume) }));   // the TV shows the level itself
 on('[data-mute]', () => send('/api/volume', { mute: 'toggle' }));
 on('[data-power-menu]', () => send('/api/action', { action: 'power_menu' }));
 on('[data-power]', d => {
   if (['shutdown', 'restart'].includes(d.power) && !confirm(`${d.power === 'shutdown' ? 'Shut down' : 'Restart'} the Raspberry Pi?`)) return;
   send('/api/power', { action: d.power });
 });
-on('[data-cec]', async d => { const r = await send('/api/cec', { action: d.cec }); if (r.ok) toast('Sent'); });
+on('[data-cec]', d => send('/api/cec', { action: d.cec }));
 on('[data-sleep]', async d => { const r = await send('/api/sleep', { minutes: Number(d.sleep) }); if (r.ok) toast(d.sleep === '0' ? 'Sleep timer off' : `TV sleeps in ${d.sleep} minutes`); });
 on('[data-api]', async (d, button) => { if (d.confirm && !confirm(d.confirm)) return; const r = await send(d.api); if (r.ok) toast(`${button.textContent.trim()}: done`); });
 

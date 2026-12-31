@@ -77,6 +77,29 @@ class SessionGuard:
 guard = SessionGuard()
 
 
+def program_files(root):
+    """The files PULSE cannot work without that are never meant to be empty."""
+    patterns = ("web/**/*.html", "web/**/*.js", "web/**/*.css", "remote/www/*.*", "static/**/*.png")
+    return [p for pattern in patterns for p in Path(root).glob(pattern) if p.is_file()]
+
+
+def restore_empty_files(root=ROOT):
+    """A power cut can leave files that were just written (by an update) empty. Git still has them: put them back.
+    Only empty files are touched, so a local edit is never overwritten."""
+    if not (Path(root) / ".git").is_dir():
+        return []
+    code, out, _ = run(["git", "-C", str(root), "diff", "--name-only", "-z"], timeout=30)
+    empty = [f for f in out.split("\0") if f and (Path(root) / f).is_file() and not (Path(root) / f).stat().st_size]
+    if code != 0 or not empty:
+        return []
+    code, _, err = run(["git", "-C", str(root), "checkout", "--", *empty], timeout=60)
+    if code != 0:
+        log.error("could not restore empty files: %s", err.strip()[-200:])
+        return []
+    os.sync()
+    return empty
+
+
 def parse_verify(output):
     """Packaged files that are missing or altered. Config files and unreadable files are ignored."""
     problems = []
@@ -99,7 +122,7 @@ class IntegrityCheck:
     def __init__(self):
         self.lock = threading.Lock()
         self.state = {"running": False, "finished": False, "progress": 0, "step": "", "results": [],
-                      "broken": [], "unclean": False, "repairing": False}
+                      "broken": [], "unclean": False, "repairing": False, "skipped": False}
 
     def status(self):
         with self.lock:
@@ -117,7 +140,7 @@ class IntegrityCheck:
         with self.lock:
             if self.state["running"] or self.state["repairing"]:
                 return False
-            self.state.update(running=True, finished=False, progress=0, results=[], broken=[])
+            self.state.update(running=True, finished=False, progress=0, results=[], broken=[], skipped=False)
         core.spawn(self._run, name="integrity")
         return True
 
@@ -195,10 +218,9 @@ class IntegrityCheck:
                 py_compile.compile(str(path), cfile=str(DATA / "cache" / "check.pyc"), doraise=True)
             except py_compile.PyCompileError:
                 bad.append(path.name)
-        for rel in ("web/index.html", "web/overlay.js", "web/js/core.js", "web/css/app.css"):
-            path = ROOT / rel
-            if not path.is_file() or path.stat().st_size == 0:
-                bad.append(rel)
+        for path in program_files(ROOT):
+            if path.stat().st_size == 0:
+                bad.append(str(path.relative_to(ROOT)))
         if bad:
             return self._result(name, "fail", "Damaged: " + ", ".join(bad) + ". Reinstall PULSE.")
         restored = [s.path.name for s in (core.settings, core.apps_store, core.profiles, core.secrets_store) if s.recovered]
@@ -256,6 +278,13 @@ class IntegrityCheck:
                 self._set(repairing=False, step=str(e))
 
         core.spawn(work, name="repair")
+        return True
+
+    def skip(self):
+        """Leave the owed check for the next start; do not ask again until then."""
+        if self.state["running"] or self.state["repairing"]:
+            return False
+        self._set(skipped=True)
         return True
 
     def acknowledge(self):

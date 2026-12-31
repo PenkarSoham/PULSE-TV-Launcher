@@ -117,13 +117,14 @@ label input { font-size: 16px; }
 @keyframes blink { to { opacity: .6; } }
 #shot { width: 100%; border-radius: 14px; border: 1px solid var(--stroke); }
 
-nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 3; display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px 8px calc(env(safe-area-inset-bottom) + 6px); background: var(--panel); border-top: 1px solid var(--stroke); }
+nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 3; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 6px 8px calc(env(safe-area-inset-bottom) + 6px); background: var(--panel); border-top: 1px solid var(--stroke); }
 nav button { flex-direction: column; gap: 3px; min-height: 54px; padding: 0; border: 0; background: none; color: var(--dim); }
 nav button:active { background: none; }
 nav button small { font-size: 11px; font-weight: 500; }
 nav button.active { color: var(--text); }
 nav button.active .icon { color: var(--accent); }
-#toast { position: fixed; left: 18px; right: 18px; bottom: calc(env(safe-area-inset-bottom) + 86px); padding: 12px 16px; background: var(--raised-2); border: 1px solid var(--stroke); border-radius: 13px; text-align: center; font-size: 14px; z-index: 4; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+/* At the top, over the title bar, so a message never covers the buttons that caused it. */
+#toast { position: fixed; pointer-events: none; left: 18px; right: 18px; top: calc(env(safe-area-inset-top) + 8px); padding: 12px 16px; background: var(--raised-2); border: 1px solid var(--stroke); border-radius: 13px; text-align: center; font-size: 14px; z-index: 4; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
 
 /* ---------- agent status and picks ---------- */
 #agent-state { display: flex; align-items: center; gap: 8px; margin: 6px 4px 8px; font-size: 13px; color: #aab1c0; }
@@ -142,3 +143,19 @@ nav button.active .icon { color: var(--accent); }
 .app-update h2 { font-size: 20px; font-weight: 600; }
 .app-update p { color: var(--dim); line-height: 1.5; font-size: 15px; }
 .app-update a.primary { display: block; padding: 14px; border-radius: 14px; background: var(--accent); color: #fff; font-weight: 600; text-decoration: none; }
+
+/* ---------- currently playing ---------- */
+#now-poster { align-self: center; max-width: min(52vw, 220px); max-height: 34vh; border-radius: 16px; border: 1px solid var(--stroke); }
+.now-text { text-align: center; }
+.now-time input { width: 100%; min-height: 32px; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.now-time div { display: flex; justify-content: space-between; color: var(--dim); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+/* The whole remote fits a phone screen: no button waits under the tab bar. */
+@media (max-height: 900px) {
+  .remote, .remote .mode { gap: 10px; }
+  .round .icon { width: 46px; height: 46px; padding: 12px; }
+  .round { gap: 3px; }
+  #dpad { width: min(68vw, 250px, 29vh); min-width: 180px; }
+  .bar button { min-height: 48px; }
+  .segmented button { min-height: 32px; }
+}

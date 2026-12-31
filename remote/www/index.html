@@ -81,6 +81,32 @@
     </div>
   </section>
 
+  <!-- currently playing: shown only while something plays on the TV -->
+  <section class="page now" data-page="now" hidden>
+    <img id="now-poster" alt="" hidden>
+    <div class="now-text"><h1 id="now-title"></h1><p id="now-sub"></p></div>
+    <div class="now-time">
+      <input id="now-seek" type="range" min="0" max="100" value="0" aria-label="Position">
+      <div><span id="now-pos">0:00</span><span id="now-dur">0:00</span></div>
+    </div>
+    <div class="bar">
+      <button data-player="seek_by" data-value="-10" data-icon="rewind" aria-label="Back 10 seconds"></button>
+      <button id="now-play" data-player="playpause" data-icon="playPause" aria-label="Play or pause"></button>
+      <button data-player="seek_by" data-value="10" data-icon="forward" aria-label="Forward 10 seconds"></button>
+    </div>
+    <div class="bar">
+      <button data-volume="-5" data-icon="volumeDown" aria-label="Volume down"></button>
+      <button data-mute data-icon="mute" aria-label="Mute"></button>
+      <button data-volume="5" data-icon="volume" aria-label="Volume up"></button>
+    </div>
+    <div class="card">
+      <label class="line">Playback speed<select data-track="speed"></select></label>
+      <label class="line">Audio<select data-track="audio"></select></label>
+      <label class="line">Picture quality<select data-track="quality"></select></label>
+      <label class="line">Subtitles<select data-track="subtitles"></select></label>
+    </div>
+  </section>
+
   <!-- apps and search -->
   <section class="page" data-page="browse" hidden>
     <form id="search-form" class="inline">
@@ -179,6 +205,7 @@
 
   <nav>
     <button data-tab="remote" class="active"><span data-icon="remote"></span><small>Remote</small></button>
+    <button data-tab="now" hidden><span data-icon="play"></span><small>Playing</small></button>
     <button data-tab="browse"><span data-icon="apps"></span><small>Browse</small></button>
     <button data-tab="agent"><span data-icon="chat"></span><small>Agent</small></button>
     <button data-tab="cast"><span data-icon="cast"></span><small>Cast</small></button>

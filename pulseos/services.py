@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from . import actions, content, core, system, wallpapers
 from .agent import agent
 from .browser import browser
+from .player import player
 from .core import events, log
 from .updates import updates
 
@@ -68,6 +69,20 @@ history = History()
 status = {"playing": False, "title": "", "position": 0, "duration": 0}
 
 
+seen = {"media": None}
+
+
+def page_player():
+    """The video of a web page (YouTube, a streaming site) in the form the phone's player page shows."""
+    media = seen["media"]
+    if not media or browser.on_home():
+        return None
+    return {**media, "title": clean_title(media["title"]) or "Video", "poster": media["image"]}
+
+
+player.page = page_player
+
+
 def monitor(stop):
     last_input = 0
     while not stop.wait(3):
@@ -78,6 +93,7 @@ def monitor(stop):
             playing = bool(media and media["playing"])
             status.update(playing=playing, title=clean_title(media["title"]) if media else "",
                           position=media["position"] if media else 0, duration=media["duration"] if media else 0)
+            seen.update(media=media if media and media["duration"] else None)
             if playing:
                 history.record(media)
             s = core.settings.get()

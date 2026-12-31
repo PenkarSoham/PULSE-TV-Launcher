@@ -22,6 +22,12 @@ function showIntegrity() {
   const layer = integrityLayer = ui.open(h('div', { class: 'p-screen' }, canvas,
     h('div', { class: 'p-center' }, mark, title, sub, bar, pct, results, buttons, note)),
   { cls: 'solid ps5', locked: true, onClose: () => { stop(); integrityLayer = null; } });
+  const skip = async () => {
+    const a = await post('/api/integrity/skip');
+    if (!a.ok) return;
+    ui.close(layer);
+    afterBoot();
+  };
   const glyph = { ok: 'checkCircle', warn: 'alert', fail: 'close' }, rank = { fail: 0, warn: 1, ok: 2 };
   const proceed = async () => {
     const a = await post('/api/integrity/ack');
@@ -37,7 +43,7 @@ function showIntegrity() {
       const busy = r.running || r.repairing;
       fill.style.transform = `scaleX(${r.progress / 100})`;
       pct.textContent = `${r.progress}%`;
-      const next = JSON.stringify([r.step, r.results.length, busy, r.repairing]);
+      const next = JSON.stringify([r.step, r.results.length, busy, r.repairing, r.finished]);
       if (next !== shape) {
         shape = next;
         const bad = r.results.filter(x => x.status === 'fail').length, warn = r.results.filter(x => x.status === 'warn').length;
@@ -46,7 +52,16 @@ function showIntegrity() {
         buttons.hidden = busy;
         bar.hidden = pct.hidden = !busy;
         note.hidden = !busy;
-        if (busy) {
+        if (!busy && !r.finished) {
+          // Owed after an unclean shutdown, not started: the person decides.
+          title.textContent = 'PULSE was not shut down properly';
+          sub.textContent = 'A quick check makes sure nothing was damaged. It takes a few seconds.';
+          note.hidden = true;
+          buttons.replaceChildren(
+            focusable({ class: 'p-pill', 'data-autofocus': true, onclick: () => post('/api/integrity/start') }, 'Check now'),
+            focusable({ class: 'p-pill', onclick: skip }, 'Skip for now'));
+          if (ui.top === layer) ui.focusFirst();
+        } else if (busy) {
           title.textContent = r.repairing ? 'Repairing your system' : 'Checking your system';
           sub.textContent = r.repairing ? 'This can take several minutes.' : r.unclean ? 'The Raspberry Pi lost power or was not switched off with PULSE. A quick check makes sure everything is fine.' : r.step;
         } else {
@@ -92,6 +107,8 @@ function showUpdatePrompt(status, manual) {
 let progressLayer = null;
 function showUpdateProgress() {
   if (progressLayer) return;
+  sessionStorage.removeItem('pulse_update_bg');
+  $('#upchip')?.remove();
   const canvas = h('canvas', { class: 'p-fx' });
   const title = h('h1', { class: 'p-title' }, 'Installing updates');
   const sub = h('p', { class: 'p-sub' });
@@ -112,12 +129,18 @@ function showUpdateProgress() {
       pct.textContent = `${p.percent}%`;
       sub.textContent = p.message;
       note.hidden = !running;
+      if (running && buttons.hidden) {
+        buttons.hidden = false;
+        buttons.replaceChildren(focusable({ class: 'p-pill', 'data-autofocus': true, 'data-background': true,
+          onclick: () => { ui.close(layer); watchUpdates(); } }, 'Continue in background'));
+        ui.focusFirst();
+      }
       if (!running) {
         title.textContent = p.state === 'done' ? 'Updates installed' : 'Update finished';
         buttons.hidden = false;
         buttons.replaceChildren(
           focusable({ class: 'p-pill', 'data-autofocus': true, onclick: () => ui.close(layer) }, p.state === 'done' && r.reboot_required ? t('later') : t('done')),
-          p.state === 'done' && r.reboot_required ? focusable({ class: 'p-pill', onclick: () => post('/api/power', { action: 'restart' }) }, t('restart')) : null);
+          p.state === 'done' && r.reboot_required ? focusable({ class: 'p-pill', onclick: () => post('/api/power', { action: 'restart' }) }, t('restart')) : '');
         if (!layer.el.contains(document.activeElement)) ui.focusFirst();
         return;
       }
@@ -125,6 +148,26 @@ function showUpdateProgress() {
     setTimeout(update, 1500);
   };
   update();
+}
+/* The installation carries on while the TV is used; a small label shows how far it is. */
+let watching = false;
+async function watchUpdates() {
+  sessionStorage.setItem('pulse_update_bg', '1');
+  if (watching) return;
+  watching = true;
+  const chip = $('#upchip') || document.body.appendChild(h('div', { id: 'upchip' }));
+  while (sessionStorage.getItem('pulse_update_bg')) {
+    const r = await api('/api/updates', { quiet: true });
+    if (r.ok && r.progress.state !== 'running') break;
+    if (r.ok) chip.textContent = `Installing updates · ${r.progress.percent}% · keep the Pi on`;
+    await new Promise(done => setTimeout(done, 3000));
+  }
+  watching = false;
+  chip.remove();
+  if (sessionStorage.getItem('pulse_update_bg')) {   // finished on its own: say how it went
+    sessionStorage.removeItem('pulse_update_bg');
+    showUpdateProgress();
+  }
 }
 /* ---------- PULSE updates (GitHub releases) ---------- */
 /* Optional updates can wait; a compulsory one locks the launcher and installs itself after a countdown. */
@@ -407,7 +450,7 @@ async function afterBoot() {
   showNews();
   const r = await api('/api/updates', { quiet: true });
   if (!r.ok) return;
-  if (r.progress.state === 'running') showUpdateProgress();
+  if (r.progress.state === 'running') sessionStorage.getItem('pulse_update_bg') ? watchUpdates() : showUpdateProgress();
   else { maybeAskAppUpdate(r); maybeAskUpdate(r); }
 }
 
@@ -416,6 +459,8 @@ async function start() {
   const seen = sessionStorage.getItem('pulse_booted');
   const intro = seen ? null : bootIntro($('#boot-canvas'));
   if (seen) boot.remove();
+  // Two frames: the black boot screen is on the TV, so the start-up splash above it can go.
+  else requestAnimationFrame(() => requestAnimationFrame(() => post('/api/ui/ready')));
   let first = await refresh();
   while (!first) { await new Promise(r => setTimeout(r, 1000)); first = await refresh(); }
   seq = first.seq;

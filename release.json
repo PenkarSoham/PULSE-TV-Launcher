@@ -1,4 +1,4 @@
 {
   "compulsory": false,
-  "notes": "New logo and a console-style start-up, system check and update screens. PULSE now says when it has been updated (with confetti), and when an add-on is installed or updated. Add-ons can read the PULSE version and declare which versions they support, keep files when they update, and are removed completely. The system check is much faster. The phone app tells you when it is out of date."
+  "notes": "The phone remote has a Playing page: what is on, with season and episode, time, speed, audio, picture quality and subtitles, and controls. Add-ons can supply that information. After a failed shutdown PULSE plays its start-up animation and lets you check now or skip. System updates can continue in the background. Files left empty by a power cut are restored. Phone messages no longer cover the volume buttons."
 }

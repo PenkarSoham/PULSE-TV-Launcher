@@ -1,7 +1,7 @@
 {
   "id": "demo_addon",
   "name": "Demo Add-on",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Example add-on: Blender open movies with search, play, Continue Watching and a D-pad TV interface.",
   "author": "PULSE TV Launcher",
   "license": "Apache-2.0",
@@ -13,7 +13,9 @@
     "tv_dpad",
     "continue_watching",
     "direct_search",
-    "direct_play"
+    "direct_play",
+    "player_info",
+    "player_control"
   ],
   "routes": {
     "search": "/api/search"
@@ -25,7 +27,7 @@
     "tv_ui": true
   },
   "pulse": {
-    "min": "2.2.0",
+    "min": "2.6.0",
     "max": "2.9"
   },
   "keep": []

@@ -396,7 +396,9 @@ class Browser:
           if (cmd === 'playpause') v.paused ? v.play() : v.pause();
           else if (cmd === 'play') v.play();
           else if (cmd === 'pause') v.pause();
-          else if (cmd === 'seek') v.currentTime = Math.max(0, v.currentTime + val);
+          else if (cmd === 'seek' || cmd === 'seek_by') v.currentTime = Math.max(0, v.currentTime + val);
+          else if (cmd === 'seek_to') v.currentTime = Math.max(0, val);
+          else if (cmd === 'speed') v.playbackRate = val;
           return true;
         })(%s, %s)""" % (json.dumps(command), json.dumps(value))
         return bool(self.cdp.evaluate(js, gesture=True))
@@ -408,7 +410,7 @@ class Browser:
           return { url: location.href, title: (meta && meta.title) || document.title,
                    image: (meta && meta.artwork && meta.artwork.length) ? meta.artwork[meta.artwork.length-1].src : '',
                    playing: !!(v && !v.paused), muted: !!(v && v.muted),
-                   position: v ? Math.floor(v.currentTime) : 0,
+                   position: v ? Math.floor(v.currentTime) : 0, speed: v ? v.playbackRate : 1,
                    duration: v && isFinite(v.duration) ? Math.floor(v.duration) : 0 };
         })()""")
 

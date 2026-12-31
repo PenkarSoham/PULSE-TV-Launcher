@@ -63,7 +63,7 @@ def main():
     from pulseos.api import app, hooks
     from pulseos.browser import browser
     from pulseos.cec import bridge
-    from pulseos.integrity import check, guard
+    from pulseos.integrity import check, guard, restore_empty_files
 
     core.migrate_legacy()
     addons.load_all(app)   # blueprints must be mounted before the first request
@@ -88,14 +88,16 @@ def main():
                            max_request_body_size=1024 * 1024 * 1024, ident="PULSE")
     core.spawn(server.run, name="http")
 
-    # An unclean previous shutdown starts the check before anyone can use the system.
+    # After an unclean shutdown the TV offers a check ("Check now" or "Skip for now") once the boot animation is over.
     if guard.start():
+        restored = restore_empty_files()
+        if restored:
+            logging.getLogger("pulse").warning("restored empty files: %s", ", ".join(restored))
         if core.settings.get()["integrity_check"]:
-            logging.getLogger("pulse").warning("previous shutdown was not clean; running integrity check")
+            logging.getLogger("pulse").warning("previous shutdown was not clean; offering an integrity check")
             check.state["unclean"] = True
-            check.start()
         else:
-            # Settings > System > "Check after a failed shutdown" is off: note it, do not lock the TV with a check.
+            # Settings > System > "Check after a failed shutdown" is off: note it and ask nothing.
             logging.getLogger("pulse").warning("previous shutdown was not clean; integrity check is turned off in settings")
             guard.resolve()
 

@@ -276,6 +276,76 @@ Items are stored under `addon:<id>:<item id>` (so a repeat replaces the old one)
 Choosing an item on Home opens its `url`, so make that address resume playback. Only `http(s)` addresses are kept.
 Report every few seconds while playing, not on every frame.
 
+## Player info and remote control
+
+PULSE 2.6.0 and newer. While something plays, the phone remote shows a **Playing** page. A web page with a `<video>` gets a
+basic one automatically (title, time, speed). An add-on can describe its player fully and take the phone's commands.
+Declare the capabilities `"player_info"` and `"player_control"` and set `"pulse": {"min": "2.6.0"}`.
+
+### Reporting
+
+Call `core.report_player(info)` from the add-on's Python every few seconds while something is loaded, and on every change.
+PULSE forgets a player that is silent for 15 seconds. Call `core.clear_player()` when it closes. Your TV page has no access
+to `core`, so it posts its state to a route of your own, as the demo's `/api/now` does.
+
+```python
+core.report_player({
+    "title": "The Pilot", "kind": "episode", "show": "My Show", "season": 1, "episode": 1,
+    "poster": "/addon/my_addon/poster/pilot.jpg",
+    "position": 63.0, "duration": 1500.0, "playing": True,
+    "speed": 1.0, "speeds": [0.5, 1, 1.5, 2],
+    "audio": "en", "audios": [{"id": "en", "label": "English"}, {"id": "hi", "label": "Hindi"}],
+    "quality": "1080p", "qualities": ["720p", "1080p"],
+    "subtitles": "off", "subtitle_options": [{"id": "off", "label": "Off"}, {"id": "en", "label": "English"}],
+})
+```
+
+| Field | Meaning |
+|---|---|
+| `title` | Required. The film, or the episode's own title. |
+| `kind` | `movie`, `episode` or `video`. Without it: `episode` when `show` is given, otherwise `video`. |
+| `show`, `season`, `episode` | For episodes. |
+| `poster` | An address under your mount prefix, or `https://`. Anything else is dropped. |
+| `position`, `duration`, `playing` | Seconds. PULSE counts the time on between reports. `duration` 0 means live. |
+| `speed`, `speeds` | Current playback rate and the rates to offer. No `speeds`, no speed menu. |
+| `audio`/`audios`, `quality`/`qualities`, `subtitles`/`subtitle_options` | The current id and the choices, as strings or `{"id", "label"}`. An empty list hides that menu. |
+
+### Control
+
+PULSE accepts only values you offered. The commands are:
+
+| Command | Value |
+|---|---|
+| `play`, `pause`, `playpause` | none |
+| `seek` | position in seconds |
+| `seek_by` | seconds, negative to go back |
+| `speed` | one of `speeds` |
+| `audio`, `quality`, `subtitles` | one of the matching ids |
+
+By default PULSE calls a function in your page, only while a page under your mount prefix is on screen:
+
+```js
+window.pulsePlayerControl = (command, value) => {
+  if (command === 'pause') video.pause();
+  else if (command === 'seek') video.currentTime = value;
+  else return false;      // not supported: the phone is told so
+  return true;
+};
+```
+
+An add-on that does not play in the TV browser (its own player process, for example) returns a Python function instead:
+
+```python
+return {"app_tile": {...}, "control": lambda command, value: my_player.handle(command, value)}   # True if it was done
+```
+
+The demo add-on (`examples/addons/demo_addon`) shows all of this: `/api/now` in `addon.py`, and `tellPulse()` and
+`pulsePlayerControl` in `static/app.js`. Its quality menu switches between real files; "Audio off" and the sample subtitle
+lines stand in for separate tracks, which trailers do not have.
+
+To try it: open the demo on the TV, play a film, then open the phone remote (or `http://<tv address>:5000/remote/`) and
+choose **Playing**.
+
 ## Managing add-ons
 
 Settings → Add-ons lists them; choose one to turn it off or remove it (removing deletes everything, see above). On the box:

@@ -27,12 +27,14 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 
 from . import __version__, core
+from .player import player
 from .core import DATA, ROOT, log
 
 ADDONS = DATA / "addons"
 DEV = ROOT / "addons"                       # unpacked add-ons for development: addons/<id>/
 ID = re.compile(r"[a-z][a-z0-9_-]{1,39}")
-CAPABILITIES = ("tv_dpad", "continue_watching", "direct_search", "direct_play")
+CAPABILITIES = ("tv_dpad", "continue_watching", "direct_search", "direct_play",
+                "player_info", "player_control")
 MAX_PACKAGE = 60 * 1024 * 1024
 MAX_UNPACKED = 150 * 1024 * 1024
 MAX_FILES = 2000
@@ -376,6 +378,7 @@ def _restore_kept(stash, base):
 def remove(addon_id):
     """Take an add-on out completely: its code, everything it saved, its tile, its Continue Watching items,
     its remote-button mappings, its waiting files and the Python packages only it needed."""
+    player.clear(addon_id)
     if not ID.fullmatch(addon_id):
         raise AddonError("Unknown add-on")
     base = ADDONS / addon_id
@@ -502,6 +505,13 @@ class AddonCore:
             raise ValueError("an add-on may only report its own items")
         core.report_addon_watch(addon_id, item)
 
+    def report_player(self, info):
+        """What this add-on is playing now, for the phone remote. Call it every few seconds while playing."""
+        player.report(self._id, info)
+
+    def clear_player(self):
+        player.clear(self._id)
+
     def toast(self, text):
         from . import actions
         actions.toast(str(text)[:200], title=loaded.get(self._id, {}).get("manifest", {}).get("name", "Add-on"))
@@ -567,6 +577,7 @@ def load_one(app, addon_id, code, data_dir):
     tile = _tile(manifest, result)
     _add_tile(tile)
     hook = result.get("search") if isinstance(result, dict) and callable(result.get("search")) else None
+    player.register(addon_id, manifest["mount_prefix"], result.get("control") if isinstance(result, dict) else None)
     loaded[addon_id] = {"manifest": manifest, "tile": tile, "prefix": manifest["mount_prefix"], "search": hook, "error": ""}
     log.info("add-on %s %s mounted at %s", addon_id, manifest["version"], manifest["mount_prefix"])
 

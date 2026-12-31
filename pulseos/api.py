@@ -20,6 +20,7 @@ from .browser import browser
 from .cec import bridge
 from .core import DATA, REMOTE, ROOT, STATIC, WEB, events
 from .integrity import check, guard
+from .player import player
 from .remote_input import ACTIONS, DEFAULT_MAP, overlay, perform, router
 from .updates import RELEASE_REPO, updates
 
@@ -279,7 +280,7 @@ def bootstrap():
     s = core.settings.get()
     return ok(version=__version__, role=g.role, settings=s, apps=core.visible_apps(), profiles=core.profiles.get(),
               keys={k: bool(core.api_key(k)) for k in ("groq", "tmdb", "youtube")},
-              integrity={**check.status(), "pending": guard.pending()}, updates=updates.status(), voices=voice.status(),
+              integrity=integrity_state(), updates=updates.status(), voices=voice.status(),
               addons=addons.listing(), news=_news(), addon_notices=addons.notices(),
               actions=ACTIONS, default_map=DEFAULT_MAP, ambient=actions.state["ambient"], seq=events.seq)
 
@@ -288,7 +289,7 @@ def bootstrap():
 def poll():
     seq, items = events.since(request.args.get("since", -1, type=int))
     return ok(seq=seq, events=items, ambient=actions.state["ambient"], sleep_at=actions.state["sleep_at"],
-              media=services.status, on_home=browser.on_home(), overlay=overlay.open)
+              media=services.status, on_home=browser.on_home(), overlay=overlay.open, player=player.current())
 
 
 @app.post("/api/settings")
@@ -688,6 +689,19 @@ def media():
     return ok() if actions.media(data["command"], int(data.get("value", 0))) else fail("Nothing is playing", 409)
 
 
+@app.get("/api/player")
+def player_state():
+    return ok(player=player.current())
+
+
+@app.post("/api/player/control")
+def player_control():
+    data = body()
+    if player.control(data.get("command"), data.get("value")):
+        return ok()
+    return fail("The player did not take that", 409)
+
+
 @app.post("/api/volume")
 def set_volume():
     d = body()
@@ -699,7 +713,10 @@ def set_volume():
 
 @app.post("/api/power")
 def power():
-    done, error = actions.power(body().get("action", ""))
+    action = body().get("action", "")
+    if action in ("shutdown", "restart") and updates.status()["progress"]["state"] == "running":
+        return fail("System updates are still installing. Try again when they have finished.", 409)
+    done, error = actions.power(action)
     return ok() if done else fail(error or "Failed", 500)
 
 
@@ -806,14 +823,20 @@ def capture():
 
 # ---------- integrity and updates ----------
 
+def integrity_state():
+    status = check.status()
+    return {**status, "pending": guard.pending() and not status["skipped"]}
+
+
 @app.get("/api/integrity")
 def integrity_status():
-    return ok(**check.status(), pending=guard.pending())
+    return ok(**integrity_state())
 
 
 @app.post("/api/integrity/<verb>")
 def integrity_action(verb):
-    fn = {"start": check.start, "repair": check.repair, "ack": check.acknowledge}.get(verb)
+    fn = {"start": check.start, "repair": check.repair, "ack": check.acknowledge,
+          "skip": check.skip}.get(verb)
     if not fn:
         return fail("Unknown action", 404)
     return ok() if fn() else fail("A check is still running", 409)

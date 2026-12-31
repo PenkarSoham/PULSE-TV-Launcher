@@ -256,6 +256,7 @@ class Updates:
                                      + (err.strip().splitlines() or ["pip failed"])[-1][:160])
                 log.warning("PULSE %s package install failed; kept %s", tag, back)
                 return
+            os.sync()   # a power cut right after an update must not leave the new files empty
             log.info("PULSE updated from %s to %s; restarting", self.app.get("current"), tag)
             restart()
         finally:

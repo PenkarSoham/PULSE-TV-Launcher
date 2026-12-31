@@ -48,7 +48,7 @@ class Tools(unittest.TestCase):
     def test_pack_makes_an_installable_reproducible_file(self):
         first, _ = addon_pack.pack(DEMO, self.tmp / "a")
         second, _ = addon_pack.pack(DEMO, self.tmp / "b", check=False)
-        self.assertEqual(first.name, "demo_addon-1.0.0.pulseaddon")
+        self.assertEqual(first.name, "demo_addon-1.1.0.pulseaddon")
         self.assertEqual(first.read_bytes(), second.read_bytes())
         info = addons.inspect_package(first)
         self.assertEqual((info["manifest"]["id"], info["manifest"]["routes"]["search"]), ("demo_addon", "/api/search"))

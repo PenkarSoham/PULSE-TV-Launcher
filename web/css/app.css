@@ -284,8 +284,9 @@ button.item:focus .switch:not(.on) { background: #a9afbd; }
 .chat div.user { background: var(--accent); align-self: flex-end; border-radius: 1rem 1rem .3rem 1rem; }
 
 #bubble { position: fixed; z-index: 60; left: 50%; bottom: 2.5rem; transform: translateX(-50%); max-width: 52rem; padding: 1rem 1.5rem; border-radius: 1rem; background: var(--panel); border: 1px solid var(--stroke); font-size: 1.18rem; line-height: 1.5; box-shadow: 0 1rem 3rem rgba(0,0,0,.45); }
-#toast { position: fixed; z-index: 61; top: 2rem; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: .9rem; max-width: 60rem; padding: .8rem 1.3rem; border-radius: .8rem; background: var(--panel); border: 1px solid var(--stroke); font-size: 1.04rem; font-weight: 500; box-shadow: 0 .8rem 2rem rgba(0,0,0,.4); }
+#toast { pointer-events: none; position: fixed; z-index: 61; top: 2rem; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: .9rem; max-width: 60rem; padding: .8rem 1.3rem; border-radius: .8rem; background: var(--panel); border: 1px solid var(--stroke); font-size: 1.04rem; font-weight: 500; box-shadow: 0 .8rem 2rem rgba(0,0,0,.4); }
 #toast .progressbar { width: 14rem; }
+#upchip { position: fixed; z-index: 15; top: 2.4rem; left: 50%; transform: translateX(-50%); pointer-events: none; padding: .55rem 1.1rem; border-radius: 2rem; background: var(--panel); border: 1px solid var(--stroke); font-size: .95rem; color: var(--dim); }
 #toast .progressbar i { transition: none; }
 
 [dir="rtl"] #ambient-clock { left: auto; right: 4rem; }
@@ -312,3 +313,4 @@ button.item:focus .switch:not(.on) { background: #a9afbd; }
 @keyframes amb-kb2 { from { transform: scale(1.04) translate3d(-2%, 1.5%, 0); } to { transform: scale(1.15) translate3d(2%, -1%, 0); } }
 @keyframes amb-kb3 { from { transform: scale(1.15) translate3d(1.5%, -1.5%, 0); } to { transform: scale(1.03) translate3d(-1.5%, 1%, 0); } }
 .sheet p.warn { color: var(--warn); }
+
