@@ -7,7 +7,7 @@ const store = {
   get: key => { try { return localStorage.getItem(key) || ''; } catch { return ''; } },
   set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } },
 };
-const APP_VERSION = '2.6.0';   // this app's version: keep equal to "version" in remote/package.json
+const APP_VERSION = '2.6.1';   // this app's version: keep equal to "version" in remote/package.json
 const servedByTv = location.pathname.startsWith('/remote');
 let base = store.get('pulse_base');
 let token = store.get('pulse_token');
@@ -67,6 +67,7 @@ function showConnect(message = '') {
   $('#connect').hidden = false;
   $('#app').hidden = true;
   $('#power-button').hidden = true;
+  $('#notch').hidden = true;
   online(false);
   $('#status').textContent = 'Not connected';
   $('#pair-error').textContent = message;
@@ -86,6 +87,61 @@ $('#pair-form').addEventListener('submit', async e => {
   $('#pin').value = '';
   showApp();
 });
+
+/* ---------- pairing by QR code ---------- */
+/* The TV's code holds its address and the pairing code: http://<tv>:<port>/remote/#pin=123456 */
+function readPairingCode(text) {
+  try {
+    const url = new URL(text);
+    const pin = new URLSearchParams(url.hash.slice(1)).get('pin');
+    return url.protocol === 'http:' && url.pathname === '/remote/' && /^\d{6}$/.test(pin || '') ? { host: url.host, pin } : null;
+  } catch { return null; }
+}
+function pairWith({ host, pin }) {
+  $('#host').value = host;
+  $('#pin').value = pin;
+  $('#pair-form').requestSubmit();
+}
+let camera = null, opening = false;
+function stopScan() {
+  camera?.getTracks().forEach(t => t.stop());
+  camera = null;
+  $('#scan-video').srcObject = null;
+  $('#scanner').hidden = true;
+}
+async function startScan() {
+  if (camera || opening) return;
+  opening = true;
+  $('#pair-error').textContent = '';
+  try { camera = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); }
+  catch { $('#pair-error').textContent = 'Allow camera access to scan, or type the address and code.'; return; }
+  finally { opening = false; }
+  const video = $('#scan-video'), canvas = el('canvas'), draw = canvas.getContext('2d', { willReadFrequently: true });
+  const stream = camera;
+  $('#scanner p').textContent = 'Point the camera at the QR code on the TV';
+  video.srcObject = stream;
+  $('#scanner').hidden = false;
+  await video.play().catch(() => {});
+  const look = () => {
+    if (camera !== stream) return;
+    if (video.videoWidth) {
+      const scale = Math.min(1, 800 / video.videoWidth);
+      canvas.width = video.videoWidth * scale; canvas.height = video.videoHeight * scale;
+      draw.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const found = jsQR(draw.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
+      const code = found && readPairingCode(found.data);
+      if (code) { stopScan(); navigator.vibrate?.(30); return pairWith(code); }
+      if (found) $('#scanner p').textContent = 'That is not a PULSE pairing code';
+    }
+    setTimeout(look, 200);
+  };
+  look();
+}
+// The camera is only available to the app (and to secure pages); in a phone's browser its own camera app opens the TV's code.
+if (!servedByTv && navigator.mediaDevices?.getUserMedia) $('#scan-button').hidden = $('#scan-or').hidden = false;
+$('#scan-button').addEventListener('click', startScan);
+$('#scan-cancel').addEventListener('click', stopScan);
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopScan(); });
 
 /* Once per connection the TV says which phone app version it expects. The browser version served by the TV is always current. */
 const versionKey = v => String(v || '').split('.').map(n => parseInt(n, 10) || 0);
@@ -178,24 +234,31 @@ const clock = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 36
 const TRACKS = { speed: 'speeds', audio: 'audios', quality: 'qualities', subtitles: 'subtitle_options' };
 function showPlayer(p) {
   playerState = p || null;
-  const tab = $('[data-tab="now"]');
+  const tab = $('#notch');
   tab.hidden = !p;
+  tab.classList.toggle('paused', !!p && !p.playing);
   if (!p) { if (tab.classList.contains('active')) $('[data-tab="remote"]').click(); return; }
-  $('#now-title').textContent = p.show || p.title;
-  const number = [p.season && `Season ${p.season}`, p.episode && `Episode ${p.episode}`].filter(Boolean).join(' · ');
-  $('#now-sub').textContent = p.kind === 'episode' ? [number, p.show && p.title].filter(Boolean).join(' · ') : p.kind === 'movie' ? 'Movie' : 'Video';
+  const number = [p.season && `S${p.season}`, p.episode && `E${p.episode}`].filter(Boolean).join(' ');
+  // The episode's own name is the headline; the show and its number sit above it.
+  $('#now-title').textContent = p.title;
+  $('#now-sub').textContent = p.kind === 'episode' ? [p.show, number].filter(Boolean).join(' · ') : p.kind === 'movie' ? 'Movie' : 'Now playing';
+  $('#notch span').textContent = p.show || p.title;
   const poster = $('#now-poster');
   const src = !p.poster ? '' : p.poster.startsWith('/') ? `${base}${p.poster}?t=${encodeURIComponent(token)}` : p.poster;
-  if (poster.dataset.src !== src) { poster.dataset.src = src; poster.hidden = !src; if (src) poster.src = src; }
+  if (poster.dataset.src !== src) {
+    poster.dataset.src = src; poster.hidden = !src; if (src) poster.src = src;
+    $('#now-backdrop').style.backgroundImage = src ? `url("${encodeURI(decodeURI(src))}")` : '';
+  }
   if (!seeking) {
     $('#now-seek').max = p.duration || 1;
     $('#now-seek').value = p.position;
     $('#now-seek').disabled = !p.duration;
     $('#now-pos').textContent = clock(p.position);
+    fillSeek();
   }
   $('#now-dur').textContent = p.duration ? clock(p.duration) : 'Live';
   const play = $('#now-play');
-  play.replaceChildren(icon(p.playing ? 'pause' : 'play'));
+  play.replaceChildren(icon(p.playing ? 'pauseSolid' : 'playSolid'));
   for (const [name, key] of Object.entries(TRACKS)) {
     const select = $(`[data-track="${name}"]`);
     const options = name === 'speed' ? p.speeds.map(s => ({ id: String(s), label: `${s}×` })) : p[key];
@@ -204,7 +267,12 @@ function showPlayer(p) {
     const shape = JSON.stringify(options);
     if (select.dataset.shape !== shape) { select.dataset.shape = shape; select.replaceChildren(...options.map(o => el('option', { value: o.id, textContent: o.label }))); }
     select.value = String(p[name]);
+    select.previousElementSibling.textContent = select.selectedOptions[0]?.textContent || '—';
   }
+}
+function fillSeek() {   // the played part of the bar
+  const bar = $('#now-seek');
+  bar.style.setProperty('--fill', `${100 * bar.value / bar.max}%`);
 }
 async function control(command, value) {
   const r = await send('/api/player/control', { command, value });
@@ -212,12 +280,13 @@ async function control(command, value) {
   setTimeout(async () => { const n = await api('/api/player', { quiet: true }); if (n.ok) showPlayer(n.player); }, 400);
 }
 $$('[data-player]').forEach(b => b.addEventListener('click', () => control(b.dataset.player, b.dataset.value === undefined ? undefined : Number(b.dataset.value))));
-$('#now-seek').addEventListener('input', e => { seeking = true; $('#now-pos').textContent = clock(e.target.value); });
+$('#now-seek').addEventListener('input', e => { seeking = true; $('#now-pos').textContent = clock(e.target.value); fillSeek(); });
 $('#now-seek').addEventListener('change', async e => { await control('seek', Number(e.target.value)); seeking = false; });
 $$('[data-track]').forEach(s => s.addEventListener('change', () => { control(s.dataset.track, s.dataset.track === 'speed' ? Number(s.value) : s.value); s.blur(); }));
 
 /* ---------- tabs ---------- */
 $$('[data-tab]').forEach(button => button.addEventListener('click', () => {
+  if (button.id === 'notch' && button.classList.contains('active')) return $('[data-tab="remote"]').click();
   $$('[data-tab]').forEach(b => b.classList.toggle('active', b === button));
   $$('[data-page]').forEach(p => { p.hidden = p.dataset.page !== button.dataset.tab; });
   scrollTo(0, 0);
@@ -474,4 +543,7 @@ $('#forget').addEventListener('click', () => {
 });
 
 if (servedByTv) base = location.origin;
+const scanned = servedByTv && readPairingCode(location.href);   // the phone's camera app opened the TV's code
+if (location.hash) history.replaceState(null, '', location.pathname);
 if (base && token) showApp(); else showConnect();
+if (scanned && !token) pairWith(scanned);

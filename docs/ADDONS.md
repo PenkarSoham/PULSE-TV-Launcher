@@ -278,7 +278,7 @@ Report every few seconds while playing, not on every frame.
 
 ## Player info and remote control
 
-PULSE 2.6.0 and newer. While something plays, the phone remote shows a **Playing** page. A web page with a `<video>` gets a
+PULSE 2.6.0 and newer. While something plays, the phone remote shows a **now playing** notch at the top. A web page with a `<video>` gets a
 basic one automatically (title, time, speed). An add-on can describe its player fully and take the phone's commands.
 Declare the capabilities `"player_info"` and `"player_control"` and set `"pulse": {"min": "2.6.0"}`.
 
@@ -344,7 +344,7 @@ The demo add-on (`examples/addons/demo_addon`) shows all of this: `/api/now` in 
 lines stand in for separate tracks, which trailers do not have.
 
 To try it: open the demo on the TV, play a film, then open the phone remote (or `http://<tv address>:5000/remote/`) and
-choose **Playing**.
+tap the **now playing** notch at the top.
 
 ## Managing add-ons
 

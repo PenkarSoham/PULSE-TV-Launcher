@@ -15,10 +15,12 @@ ANDROID = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "android"
 
 manifest = ANDROID / "app/src/main/AndroidManifest.xml"
 text = manifest.read_text()
-for permission in ("RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS", "VIBRATE"):
+for permission in ("CAMERA", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS", "VIBRATE"):
     line = f'<uses-permission android:name="android.permission.{permission}" />'
     if permission not in text:
         text = text.replace("</manifest>", f"    {line}\n</manifest>")
+if "android.hardware.camera" not in text:  # only used to scan the TV's QR code; phones without one can still install
+    text = text.replace("</manifest>", '    <uses-feature android:name="android.hardware.camera" android:required="false" />\n</manifest>')
 if "usesCleartextTraffic" not in text:  # the TV is reached over plain HTTP on the local network
     text = text.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
 manifest.write_text(text)
@@ -33,7 +35,19 @@ for icon in icons:
     folder.mkdir(parents=True, exist_ok=True)
     for name in ("ic_launcher.png", "ic_launcher_round.png"):
         shutil.copyfile(icon, folder / name)
-shutil.rmtree(res / "mipmap-anydpi-v26", ignore_errors=True)  # would override the PNG icons
+
+# Android 8 and newer: an adaptive icon, so the launcher can cut its own shape without shrinking or shifting the logo.
+for front in sorted((HERE / "icons").glob("mipmap-*/ic_launcher_foreground.png")):
+    shutil.copyfile(front, res / front.parent.name / front.name)
+(res / "values").mkdir(parents=True, exist_ok=True)
+(res / "values/ic_launcher_background.xml").write_text(
+    '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0b0e14</color>\n</resources>\n')
+(res / "mipmap-anydpi-v26").mkdir(parents=True, exist_ok=True)
+for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+    (res / "mipmap-anydpi-v26" / name).write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+        '    <background android:drawable="@color/ic_launcher_background"/>\n'
+        '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n</adaptive-icon>\n')
 
 gradle = ANDROID / "app/build.gradle"
 text = gradle.read_text()

@@ -15,6 +15,7 @@
     <strong>PULSE</strong>
     <span id="state"><i></i><span id="status">Not connected</span></span>
   </div>
+  <button id="notch" data-tab="now" aria-label="Now playing" hidden><i><b></b><b></b><b></b></i><span></span></button>
   <button class="icon-button" id="power-button" data-power-menu data-icon="power" aria-label="Power menu on the TV" hidden></button>
 </header>
 
@@ -23,6 +24,8 @@
     <h1>Connect to your TV</h1>
     <p>On the TV open <b>Settings, Phone remote, Pair a phone</b> and enter what it shows. Both need to be on the same Wi-Fi network.</p>
   </div>
+  <button type="button" id="scan-button" class="primary" data-icon="scan" hidden>Scan QR code on the TV</button>
+  <p id="scan-or" hidden>or type the address and code</p>
   <form id="pair-form">
     <label>TV address<input id="host" placeholder="192.168.1.20" autocapitalize="off" autocorrect="off" inputmode="url" required></label>
     <label>6-digit code<input id="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required></label>
@@ -83,27 +86,28 @@
 
   <!-- currently playing: shown only while something plays on the TV -->
   <section class="page now" data-page="now" hidden>
-    <img id="now-poster" alt="" hidden>
-    <div class="now-text"><h1 id="now-title"></h1><p id="now-sub"></p></div>
+    <div id="now-backdrop"></div>
+    <div id="now-art"><img id="now-poster" alt="" hidden></div>
+    <div class="now-text"><p id="now-sub"></p><h1 id="now-title"></h1></div>
     <div class="now-time">
-      <input id="now-seek" type="range" min="0" max="100" value="0" aria-label="Position">
+      <input id="now-seek" type="range" min="0" max="100" value="0" step="1" aria-label="Position">
       <div><span id="now-pos">0:00</span><span id="now-dur">0:00</span></div>
     </div>
-    <div class="bar">
-      <button data-player="seek_by" data-value="-10" data-icon="rewind" aria-label="Back 10 seconds"></button>
-      <button id="now-play" data-player="playpause" data-icon="playPause" aria-label="Play or pause"></button>
-      <button data-player="seek_by" data-value="10" data-icon="forward" aria-label="Forward 10 seconds"></button>
+    <div class="now-transport">
+      <button class="skip" data-player="seek_by" data-value="-10" data-icon="back10" aria-label="Back 10 seconds"><small>10</small></button>
+      <button id="now-play" data-player="playpause" data-icon="playSolid" aria-label="Play or pause"></button>
+      <button class="skip" data-player="seek_by" data-value="10" data-icon="forward10" aria-label="Forward 10 seconds"><small>10</small></button>
     </div>
-    <div class="bar">
+    <div class="now-volume">
       <button data-volume="-5" data-icon="volumeDown" aria-label="Volume down"></button>
       <button data-mute data-icon="mute" aria-label="Mute"></button>
       <button data-volume="5" data-icon="volume" aria-label="Volume up"></button>
     </div>
-    <div class="card">
-      <label class="line">Playback speed<select data-track="speed"></select></label>
-      <label class="line">Audio<select data-track="audio"></select></label>
-      <label class="line">Picture quality<select data-track="quality"></select></label>
-      <label class="line">Subtitles<select data-track="subtitles"></select></label>
+    <div class="now-tracks">
+      <label><small>Speed</small><b></b><select data-track="speed" aria-label="Playback speed"></select></label>
+      <label><small>Audio</small><b></b><select data-track="audio" aria-label="Audio language"></select></label>
+      <label><small>Quality</small><b></b><select data-track="quality" aria-label="Picture quality"></select></label>
+      <label><small>Subtitles</small><b></b><select data-track="subtitles" aria-label="Subtitles"></select></label>
     </div>
   </section>
 
@@ -205,7 +209,6 @@
 
   <nav>
     <button data-tab="remote" class="active"><span data-icon="remote"></span><small>Remote</small></button>
-    <button data-tab="now" hidden><span data-icon="play"></span><small>Playing</small></button>
     <button data-tab="browse"><span data-icon="apps"></span><small>Browse</small></button>
     <button data-tab="agent"><span data-icon="chat"></span><small>Agent</small></button>
     <button data-tab="cast"><span data-icon="cast"></span><small>Cast</small></button>
@@ -213,8 +216,14 @@
   </nav>
 </main>
 
+<div id="scanner" hidden>
+  <video id="scan-video" playsinline muted></video>
+  <p>Point the camera at the QR code on the TV</p>
+  <button type="button" id="scan-cancel">Cancel</button>
+</div>
 <div id="toast" role="status" hidden></div>
 <script src="icons.js"></script>
+<script src="jsqr.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -265,7 +265,7 @@ let pairLayer = null;
 async function openPairing() {
   const r = await post('/api/pair/start');
   if (!r.ok) return;
-  pairLayer = sheet('Pair your phone', 'In the PULSE app enter the address and this code. The code works once and expires in 3 minutes.',
+  pairLayer = sheet('Pair your phone', 'Scan the QR code with the PULSE app or your camera, or enter the address and code. The code works once and expires in 3 minutes.',
     h('div', { class: 'column' }, h('div', { class: 'pairing' }, r.qr ? h('img', { class: 'qr', src: r.qr, alt: 'QR code' }) : null,
       h('div', { class: 'details' }, h('p', {}, 'Address  ', h('b', {}, r.url.replace(/\/remote\/$/, ''))), h('div', { class: 'pin' }, r.pin),
         h('p', {}, `No app? Open ${r.url} in the phone’s browser.`))),

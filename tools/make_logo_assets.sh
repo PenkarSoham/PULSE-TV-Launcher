@@ -13,7 +13,19 @@ for n in 192 512; do
   cp $S/android-chrome-${n}x${n}.png $S/web-app-manifest-${n}x${n}.png
 done
 convert $S/mark.png -resize 512x512 static/server-logo.png
-for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
-  convert $S/icon.png -resize ${d#*:}x${d#*:} remote/icons/mipmap-${d%:*}/ic_launcher.png
+# Phone app icons. A right-pointing triangle looks left of centre when its outline is centred, so it is nudged right.
+# The adaptive foreground (108 dp) centres the triangle's weight and stays inside the 66 dp circle every launcher shows.
+T=$(mktemp -d)
+convert $S/mark.png -trim +repage $T/mark.png
+convert -size 1024x1024 xc:none -fill '#0b0e14' -draw "roundrectangle 0,0 1023,1023 230,230" \( $T/mark.png -resize x720 \) -gravity center -geometry +60+0 -composite $T/legacy.png
+convert $T/mark.png -resize 170x $T/small.png
+convert -size 432x432 xc:none $T/small.png -gravity northwest -geometry +159+$(( (432 - $(identify -format %h $T/small.png)) / 2 )) -composite $T/front.png
+for d in mdpi:48:108 hdpi:72:162 xhdpi:96:216 xxhdpi:144:324 xxxhdpi:192:432; do
+  IFS=: read -r name legacy front <<END
+$d
+END
+  convert $T/legacy.png -resize ${legacy}x${legacy} remote/icons/mipmap-$name/ic_launcher.png
+  convert $T/front.png -resize ${front}x${front} remote/icons/mipmap-$name/ic_launcher_foreground.png
 done
+rm -r "$T"
 echo "logo assets rebuilt"

@@ -1,4 +1,4 @@
 {
   "compulsory": false,
-  "notes": "The phone remote has a Playing page: what is on, with season and episode, time, speed, audio, picture quality and subtitles, and controls. Add-ons can supply that information. After a failed shutdown PULSE plays its start-up animation and lets you check now or skip. System updates can continue in the background. Files left empty by a power cut are restored. Phone messages no longer cover the volume buttons."
+  "notes": "Pair a phone by scanning the QR code on the TV. A new now playing screen, opened from a notch at the top of the phone remote. The remote fills the screen, and the app icon is centred."
 }

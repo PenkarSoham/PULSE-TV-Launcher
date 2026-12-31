@@ -1092,7 +1092,7 @@ def pair_start():
     qr = ""
     try:
         import segno
-        qr = segno.make(url).svg_data_uri(scale=6, border=2, light="#fff")
+        qr = segno.make(f"{url}#pin={pin}").svg_data_uri(scale=6, border=2, light="#fff")
     except ImportError:
         pass
     return ok(pin=pin, ttl=ttl, url=url, qr=qr)

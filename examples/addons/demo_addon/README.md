@@ -5,7 +5,7 @@ A complete example PULSE add-on to copy when making your own. It shows three ope
 - a TV interface driven by the remote (`static/`, using PULSE's D-pad helper and `window.pulseOnBack`)
 - search, for PULSE's Search screen and voice search (`search()` in `addon.py`, and the `/api/search` route)
 - play by id or by title (`?play=<id>`, `?play_query=<title>`, `window.pulsePlayContent`)
-- the phone remote's **Playing** page: title, show and episode, time, speed, audio, quality and subtitles, with controls
+- the phone remote's **now playing** screen: title, show and episode, time, speed, audio, quality and subtitles, with controls
   (`/api/now`, `core.report_player`, `window.pulsePlayerControl`)
 - resume and Continue Watching (`/api/progress` and `core.report_addon_watch`)
 - its own data folder (`progress.json`)
