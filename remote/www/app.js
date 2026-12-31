@@ -7,7 +7,7 @@ const store = {
   get: key => { try { return localStorage.getItem(key) || ''; } catch { return ''; } },
   set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } },
 };
-const APP_VERSION = '2.6.1';   // this app's version: keep equal to "version" in remote/package.json
+const APP_VERSION = '2.6.2';   // this app's version: keep equal to "version" in remote/package.json
 const servedByTv = location.pathname.startsWith('/remote');
 let base = store.get('pulse_base');
 let token = store.get('pulse_token');
