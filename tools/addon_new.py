@@ -18,6 +18,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _pulse_version():
+    m = re.search(r'^__version__ = "([\d.]+)"', (ROOT / "pulseos" / "__init__.py").read_text(), re.M)
+    return m.group(1) if m else "2.5.0"
 TEMPLATE = ROOT / "examples" / "addons" / "demo_addon"
 ID = re.compile(r"[a-z][a-z0-9_-]{1,39}")
 
@@ -33,6 +38,7 @@ def create(addon_id, name, target_dir=None):
     manifest.update({
         "id": addon_id, "name": name, "version": "0.1.0", "description": f"{name}, a PULSE add-on.", "author": "",
         "mount_prefix": f"/addon/{addon_id}", "data_subdir": f"addons/{addon_id}",
+        "pulse": {"min": _pulse_version().rsplit(".", 1)[0] + ".0", "max": ""}, "keep": [],
         "app_tile": {**manifest["app_tile"], "id": addon_id, "name": name[:40]},
     })
     (target / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

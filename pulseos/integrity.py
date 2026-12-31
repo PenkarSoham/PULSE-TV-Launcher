@@ -12,7 +12,6 @@ import py_compile
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from . import core, system
@@ -126,7 +125,7 @@ class IntegrityCheck:
         steps = [("Root filesystem", self._filesystem, 5), ("Kernel disk log", self._kernel, 8),
                  ("Free space", self._space, 10), ("Power and temperature", self._hardware, 12),
                  ("Package database", self._packages, 18), ("PULSE files", self._pulse, 22),
-                 ("System services", self._services, 26), ("Installed system files", self._verify, 100)]
+                 ("System services", self._services, 26), ("Key system files", self._verify, 100)]
         try:
             for name, fn, end in steps:
                 self._set(step=name)
@@ -150,7 +149,7 @@ class IntegrityCheck:
                 return self._result(name, "ok", f"Mounted read-write ({fstype})")
 
     def _kernel(self, name):
-        code, out, _ = run(["journalctl", "-k", "-b", "--no-pager", "-o", "cat"], timeout=30)
+        code, out, _ = run(["journalctl", "-k", "-b", "--no-pager", "-o", "cat"], timeout=10)
         if code != 0 or not out.strip():
             return self._result(name, "warn", "The kernel log is not readable")
         errors = [l for l in out.splitlines()
@@ -215,37 +214,26 @@ class IntegrityCheck:
         self._result(name, "ok", "No failed services")
 
     def _verify(self, name):
-        """Compare every installed file with its package checksum."""
-        _, out, _ = run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}\t${binary:Package}\n"], timeout=60)
-        packages = [p for s, _, p in (l.partition("\t") for l in out.splitlines()) if s.startswith("ii")]
+        """Compare the files of the few packages the TV box cannot run without with their checksums.
+
+        Checking every installed package used to take many minutes; the packages in CRITICAL are what matters
+        for booting, the screen, the network and the remote, and they verify in seconds."""
+        _, out, _ = run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}\t${binary:Package}\n"], timeout=30)
+        installed = [p for s, _, p in (l.partition("\t") for l in out.splitlines()) if s.startswith("ii")]
+        packages = [p for p in installed if p.split(":")[0] in CRITICAL]
         if not packages:
-            return self._result(name, "warn", "Could not list installed packages")
-        broken, files, done = set(), [], 0
-
-        def verify(batch):
-            found = []
-            if parse_verify(run(["dpkg", "--verify", *batch], timeout=900)[1]):
-                for package in batch:  # narrow down which package it is
-                    problems = parse_verify(run(["dpkg", "--verify", package], timeout=600)[1])
-                    if problems:
-                        found.append((package, problems))
-            return len(batch), found
-
-        batches = [packages[i:i + 25] for i in range(0, len(packages), 25)]
-        with ThreadPoolExecutor(max(1, os.cpu_count() or 1)) as pool:
-            for future in as_completed([pool.submit(verify, b) for b in batches]):
-                count, found = future.result()
-                done += count
-                self._set(step=f"{name}: {done} of {len(packages)} packages", progress=26 + int(73 * done / len(packages)))
-                for package, problems in found:
-                    broken.add(package)
-                    files += problems
+            return self._result(name, "warn", "Could not list the key system packages")
+        broken, files = set(), []
+        for i, package in enumerate(packages, 1):
+            self._set(step=f"{name}: {i} of {len(packages)}", progress=26 + int(73 * i / len(packages)))
+            problems = parse_verify(run(["dpkg", "--verify", package], timeout=120)[1])
+            if problems:
+                broken.add(package)
+                files += problems
         self._set(broken=sorted(broken))
         if not broken:
-            return self._result(name, "ok", f"{len(packages)} packages verified")
-        status = "fail" if any(p.split(":")[0] in CRITICAL for p in broken) else "warn"
-        note = "Choose Repair." if status == "fail" else "Often deliberate changes; Repair restores the originals."
-        self._result(name, status, f"{len(files)} file(s) differ from their package: {', '.join(sorted(broken)[:8])}. {note}")
+            return self._result(name, "ok", f"{len(packages)} key packages verified")
+        self._result(name, "fail", f"{len(files)} file(s) differ from their package: {', '.join(sorted(broken)[:8])}. Choose Repair.")
 
     def repair(self):
         with self.lock:

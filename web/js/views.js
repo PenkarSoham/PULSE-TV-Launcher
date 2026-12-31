@@ -301,30 +301,33 @@ function voiceRows() {
 function restartPrompt(what) {
   confirmDialog('Restart PULSE?', `${what}. PULSE has to restart to load add-ons. It takes about half a minute.`, 'Restart now', () => post('/api/restart-pulse'));
 }
-/* action: install | update (a newer version replaces the installed one and its data) | same | older (refused). */
-function offerAddon(token, m, requirements = [], action = 'install', installed = null) {
+/* action: install | update (a newer version replaces the installed one; only what its manifest lists under "keep" survives) | same | older (refused). */
+function offerAddon(token, m, requirements = [], action = 'install', installed = null, compat = null) {
   if (ui.stack.some(l => l.addonOffer)) return;
-  const note = (text, cls) => text ? h('p', { class: cls }, text) : null;
   if (action === 'same' || action === 'older') {
-    return sheet(`${m.name} is already installed`, action === 'same' ? `Version ${m.version} is installed.` : `A newer version (${installed}) is installed.`,
-      h('div', { class: 'buttons' }, focusable({ class: 'btn', 'data-autofocus': true, onclick: () => ui.close(ui.top) }, t('done'))), { addonOffer: true });
+    return ps5Popup({ kicker: 'Add-ons', title: `${m.name} is already installed`, text: action === 'same' ? `Version ${m.version} is installed.` : `A newer version (${installed}) is installed.` }).addonOffer = true;
   }
   const update = action === 'update';
-  const layer = sheet(update ? `Update “${m.name}”?` : `Install “${m.name}”?`, update ? `Version ${installed} → ${m.version}` : `Version ${m.version}`, h('div', {},
-    note(m.description),
-    note(update ? 'Updating installs a fresh copy: the old version and everything it saved on this TV box (sign-ins, history, settings) are deleted.' : '', 'warn'),
-    note(m.capabilities.length ? `It can: ${m.capabilities.map(c => c.replace(/_/g, ' ')).join(', ')}.` : ''),
-    note(requirements.length ? `It installs these Python packages: ${requirements.join(', ')}.` : ''),
-    note('An add-on is a program that runs on this TV box with the same access as PULSE. Install add-ons only from people you trust.', 'warn'),
-    h('div', { class: 'buttons' },
-      focusable({ class: 'btn', 'data-autofocus': true, onclick: () => ui.close(layer) }, t('cancel')),
-      focusable({ class: 'btn', onclick: async () => {
-        ui.close(layer);
-        toast(update ? 'Updating…' : 'Installing…');
-        const r = await post('/api/addons/install', { token });
-        if (!r.ok) return toast(r.error || 'Could not install');
-        restartPrompt(update ? `${m.name} is updated to ${m.version}` : `${m.name} is installed`);
-      } }, update ? t('update') : 'Install'))), { addonOffer: true });
+  const tooOld = compat?.status === 'pulse_too_old', tooNew = compat?.status === 'pulse_too_new';
+  const keeps = (m.keep || []).length;
+  const lines = [m.description,
+    update ? (keeps ? `Updating replaces the old version. Your settings and sign-ins stay (${m.keep.join(', ')}); everything else it saved is deleted.`
+      : 'Updating installs a fresh copy: the old version and everything it saved on this TV box (sign-ins, history, settings) are deleted.') : '',
+    m.capabilities.length ? `It can: ${m.capabilities.map(c => c.replace(/_/g, ' ')).join(', ')}.` : '',
+    requirements.length ? `It installs these Python packages: ${requirements.join(', ')}.` : ''].filter(Boolean).join('\n');
+  const warn = tooOld ? `This add-on needs PULSE ${compat.min} or newer. This TV box has ${compat.pulse_version}: update PULSE first.`
+    : tooNew ? `Built for PULSE ${compat.min || '?'} to ${compat.max}. This TV box has ${compat.pulse_version}, so it may not work fully.`
+    : 'An add-on is a program that runs on this TV box with the same access as PULSE. Install add-ons only from people you trust.';
+  const layer = ps5Popup({ kicker: 'Add-ons', wide: true, title: update ? `Update “${m.name}”?` : `Install “${m.name}”?`, text: `${update ? `Version ${installed} → ${m.version}` : `Version ${m.version}`}\n${lines}`, warn,
+    buttons: [{ label: t('cancel'), primary: true }, ...(tooOld ? [] : [{ label: update ? t('update') : 'Install', run: async () => {
+      toast(update ? 'Updating…' : 'Installing…');
+      const r = await post('/api/addons/install', { token });
+      if (!r.ok) return toast(r.error || 'Could not install');
+      post('/api/ack/addons');           // this confirmation is the announcement; do not repeat it after the restart
+      ps5Popup({ kicker: 'Add-ons', title: update ? `${m.name} updated to ${m.version}` : `${m.name} installed`, text: 'PULSE has to restart to load it. It takes about half a minute.',
+        buttons: [{ label: 'Restart now', primary: true, run: () => post('/api/restart-pulse') }, { label: t('later') }] });
+    } }])] });
+  layer.addonOffer = true;
 }
 async function pickAddonFile() {
   const r = await api('/api/addons/packages');
@@ -332,7 +335,7 @@ async function pickAddonFile() {
   menu('Choose an add-on', r.packages.map(p => ({ label: p.name, glyph: 'apps', run: async () => {
     const i = await post('/api/addons/inspect', { path: p.path });
     if (!i.ok) return toast(i.error || 'That file cannot be used');
-    offerAddon(i.token, i.manifest, i.requirements, i.action, i.installed_version);
+    offerAddon(i.token, i.manifest, i.requirements, i.action, i.installed_version, i.compat);
   } })));
 }
 function addonMenu(a) {
@@ -340,7 +343,7 @@ function addonMenu(a) {
   menu(a.name, [
     { label: 'Open', glyph: 'play', run: () => launch(a.id) },
     { label: a.enabled ? 'Turn off' : 'Turn on', glyph: 'power', run: () => change(a.enabled ? 'disable' : 'enable') },
-    { label: 'Remove', glyph: 'trash', run: () => confirmDialog(`Remove ${a.name}?`, 'Its saved data stays on the TV box.', 'Remove', () => change('remove')) },
+    { label: 'Remove', glyph: 'trash', run: () => confirmDialog(`Remove ${a.name}?`, 'The add-on and everything it saved (sign-ins, history, settings) are deleted from the TV box.', 'Remove', () => change('remove')) },
   ], a.description);
 }
 
@@ -567,7 +570,7 @@ const CATEGORIES = {
     const r = await api('/api/addons');
     const list = r.ok ? r.addons : [];
     return [
-      ...group('Installed', list.length ? list.map(a => link(a.name, () => addonMenu(a), a.error || a.description, a.error ? 'Problem' : !a.enabled ? 'Off' : a.running ? 'On' : 'Restart needed'))
+      ...group('Installed', list.length ? list.map(a => link(a.name, () => addonMenu(a), a.error || (a.compat?.status === 'pulse_too_old' ? `Needs PULSE ${a.compat.min} or newer` : a.compat?.status === 'pulse_too_new' ? `Built for PULSE up to ${a.compat.max}; may not work fully` : a.description), a.error ? 'Problem' : a.compat?.status !== 'ok' && a.compat ? 'Version' : !a.enabled ? 'Off' : a.running ? 'On' : 'Restart needed'))
         : [info('Nothing installed', '', 'Add-ons appear on Home like any other app')]),
       ...group('Install',
         link('Install from a file', pickAddonFile, 'Looks in Downloads, on USB sticks, and for files sent from the phone app'),

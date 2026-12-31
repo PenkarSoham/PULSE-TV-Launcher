@@ -1,0 +1,11 @@
+{
+  "name": "PULSE",
+  "short_name": "PULSE",
+  "icons": [
+    {"src": "/static/pulse/web-app-manifest-192x192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "/static/pulse/web-app-manifest-512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ],
+  "theme_color": "#05060d",
+  "background_color": "#05060d",
+  "display": "standalone"
+}

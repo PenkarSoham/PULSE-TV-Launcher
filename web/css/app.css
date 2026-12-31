@@ -37,10 +37,7 @@ button { font: inherit; color: inherit; background: none; border: 0; }
 [hidden] { display: none !important; }
 .icon { width: 1.35em; height: 1.35em; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-#boot { position: fixed; inset: 0; z-index: 100; background: #05060a; display: flex; flex-direction: column; align-items: center; justify-content: center; transition: opacity .5s; }
-#boot img { width: 8rem; animation: breathe 1.8s ease-in-out infinite; }
-#boot h1 { font-size: 3.2rem; font-weight: 600; letter-spacing: .6rem; margin: 1.4rem 0 .3rem; padding-left: .6rem; }
-#boot p { color: var(--dim); letter-spacing: .08em; }
+#boot { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; transition: opacity .5s; }
 @keyframes breathe { 50% { opacity: .65; } }
 
 /* ---------- wallpaper stage ---------- */

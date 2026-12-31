@@ -14,14 +14,14 @@ from urllib.parse import urlparse
 from flask import Flask, Response, abort, g, jsonify, request, send_file, send_from_directory
 from werkzeug.utils import secure_filename
 
-from . import __version__, actions, addons, ambilight, content, core, security, services, system, voice, wallpapers, widgets
+from . import REMOTE_LATEST, REMOTE_MIN, __version__, actions, addons, ambilight, content, core, security, services, system, voice, wallpapers, widgets
 from .agent import LLMError, agent, wake
 from .browser import browser
 from .cec import bridge
-from .core import DATA, REMOTE, STATIC, WEB, events
+from .core import DATA, REMOTE, ROOT, STATIC, WEB, events
 from .integrity import check, guard
 from .remote_input import ACTIONS, DEFAULT_MAP, overlay, perform, router
-from .updates import updates
+from .updates import RELEASE_REPO, updates
 
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024
@@ -239,7 +239,39 @@ def media_appicon(desktop):
 
 @app.get("/api/ping")
 def ping():
-    return ok(name="PULSE", version=__version__)
+    return ok(name="PULSE", version=__version__,
+              remote={"latest": REMOTE_LATEST, "min": REMOTE_MIN,
+                      "download": f"https://github.com/{RELEASE_REPO}/releases/latest"})
+
+
+def _news():
+    """Set once after PULSE has been updated, until the popup is acknowledged. A first run or a downgrade is recorded silently."""
+    s = core.settings.get()
+    seen = s.get("seen_version", "")
+    if seen == __version__ or not s.get("setup_done"):
+        return None
+    if not seen or addons.version_key(seen) > addons.version_key(__version__):
+        core.settings.update({"seen_version": __version__})
+        return None
+    try:
+        notes = json.loads((ROOT / "release.json").read_text(encoding="utf-8")).get("notes", "")
+    except (OSError, ValueError):
+        notes = ""
+    return {"version": __version__, "previous": seen, "notes": str(notes)[:600]}
+
+
+@app.post("/api/ack/news")
+@local_only
+def ack_news():
+    core.settings.update({"seen_version": __version__})
+    return ok()
+
+
+@app.post("/api/ack/addons")
+@local_only
+def ack_addons():
+    addons.clear_notices()
+    return ok()
 
 
 @app.get("/api/bootstrap")
@@ -248,7 +280,7 @@ def bootstrap():
     return ok(version=__version__, role=g.role, settings=s, apps=core.visible_apps(), profiles=core.profiles.get(),
               keys={k: bool(core.api_key(k)) for k in ("groq", "tmdb", "youtube")},
               integrity={**check.status(), "pending": guard.pending()}, updates=updates.status(), voices=voice.status(),
-              addons=addons.listing(),
+              addons=addons.listing(), news=_news(), addon_notices=addons.notices(),
               actions=ACTIONS, default_map=DEFAULT_MAP, ambient=actions.state["ambient"], seq=events.seq)
 
 
@@ -951,7 +983,7 @@ def addons_upload():
     finally:
         tmp.unlink(missing_ok=True)
     events.push("addon_staged", token=token, manifest=info["manifest"], requirements=info["requirements"],
-                action=info["action"], installed_version=info["installed_version"])
+                action=info["action"], installed_version=info["installed_version"], compat=info["compat"])
     return ok(token=token, manifest=info["manifest"])
 
 
@@ -966,7 +998,7 @@ def addons_inspect():
     except addons.AddonError as e:
         return fail(str(e))
     return ok(token=token, manifest=info["manifest"], requirements=info["requirements"], installed=info["installed"],
-              action=info["action"], installed_version=info["installed_version"])
+              action=info["action"], installed_version=info["installed_version"], compat=info["compat"])
 
 
 @app.get("/api/addons/staged/<token>")
@@ -976,7 +1008,7 @@ def addons_staged(token):
     if not entry:
         return fail("This add-on is no longer waiting. Send it again.", 404)
     info = addons.inspect_package(entry[0])
-    return ok(manifest=entry[1], requirements=info["requirements"], action=info["action"], installed_version=info["installed_version"])
+    return ok(manifest=entry[1], requirements=info["requirements"], action=info["action"], installed_version=info["installed_version"], compat=info["compat"])
 
 
 @app.post("/api/addons/install")

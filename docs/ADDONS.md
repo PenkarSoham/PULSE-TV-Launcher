@@ -57,9 +57,13 @@ static/ ...        anything else the add-on needs
   "tv_ui": true,
   "capabilities": ["tv_dpad", "continue_watching", "direct_search", "direct_play"],
   "routes": {"search": "/api/search"},
+  "pulse": {"min": "2.5.0", "max": "2.9"},
+  "keep": ["config.json", "accounts/"],
   "app_tile": {"id": "demo_addon", "name": "Demo Add-on", "category": "media", "tv_ui": true}
 }
 ```
+
+`pulse` and `keep` are new in PULSE 2.5.0 and both are optional; they are explained in [Which PULSE versions an add-on supports](#which-pulse-versions-an-add-on-supports) and [Updating without losing settings](#updating-without-losing-settings).
 
 Rules PULSE enforces: `id` is 2-40 lowercase letters, digits, `-` or `_`, starting with a letter; `mount_prefix` must be `/addon/<id>`;
 `data_subdir` must be `addons/<id>`; the entry point must be a `.py` file inside the add-on; `routes.search` is a path starting with `/`
@@ -84,12 +88,104 @@ def register(app, core=None, data_dir=None, url_prefix=None):
 ```
 
 `register_addon(context)` with a dict `{"app", "core", "data_dir", "url_prefix"}` is accepted instead. `data_dir` is a persistent folder for
-the add-on's own files (deleted when the add-on is removed or updated). `core` offers only `PORT`, `HOME_URL`, `DATA`, `toast(text)` and
-`report_addon_watch(addon_id, item)`, and an add-on can only report for its own id. PULSE loads add-ons when it starts, so installing,
+the add-on's own files (deleted when the add-on is removed, and when it is updated, except what the manifest lists under `keep`). `core` offers
+`PORT`, `HOME_URL`, `DATA`, `toast(text)`, `report_addon_watch(addon_id, item)` (an add-on can only report for its own id) and, since 2.5.0,
+the PULSE version helpers described next. PULSE loads add-ons when it starts, so installing,
 updating, removing or switching one off restarts PULSE. Keep `register()` fast: PULSE waits for it.
 
 Add-on pages and APIs under `/addon/<id>/` are open to the TV itself; any other device must be paired (it needs the PULSE token).
 An add-on that sets its own `X-Frame-Options` keeps it.
+
+## Which PULSE versions an add-on supports
+
+An add-on can ask which PULSE it is running on, and declare the range it was built and tested for.
+
+**Declare the range** in `manifest.json`. Both ends are optional; a missing end means "no limit":
+
+```json
+"pulse": {"min": "2.5.0", "max": "2.9"}
+```
+
+A version is `major.minor.patch` (shorter is fine). `max` of `2.9` covers every `2.9.x`; `max` of `2.9.3` stops after exactly 2.9.3.
+
+**What PULSE does with it**
+
+| This PULSE is... | At install or update | When PULSE starts |
+|---|---|---|
+| inside the range | installs normally | loads normally |
+| older than `min` | **refused**: "needs PULSE x or newer, update PULSE first" | loads, but Settings → Add-ons shows "Needs PULSE x or newer" |
+| newer than `max` | installs after a warning on the TV ("may not work fully") | loads, Settings → Add-ons shows "Built for PULSE up to x" |
+
+PULSE never blocks an add-on from loading, so the add-on can decide for itself how to degrade (below).
+
+**Ask from the add-on.** The `core` object passed to `register()` has:
+
+```python
+core.PULSE_VERSION          # "2.5.0"  (also core.pulse_version)
+core.PULSE_NAME             # "PULSE TV Launcher"
+core.compatibility()        # {"status": "ok" | "pulse_too_old" | "pulse_too_new", "pulse_version": "2.5.0", "min": "2.5.0", "max": "2.9"}
+core.is_compatible("2.6.0")             # True if the running PULSE is at least 2.6.0
+core.is_compatible("2.5.0", "2.9")      # ... and at most 2.9.x
+core.program_hash()         # SHA-256 of PULSE's own program files (pulseos/*.py)
+```
+
+Example: fall back when PULSE is older than a feature needs.
+
+```python
+def register(app, core=None, data_dir=None, url_prefix=None):
+    fit = core.compatibility()
+    if fit["status"] == "pulse_too_old":
+        # Run without the feature that needs a newer PULSE, and say so on the TV.
+        core.toast(f"Needs PULSE {fit['min']} or newer; some features are off")
+        use_basic_mode = True
+    elif fit["status"] == "pulse_too_new":
+        core.toast("Built for an older PULSE; tell the author if something is broken")
+    ...
+```
+
+**Checking that PULSE is genuine.** `core.program_hash()` lets an add-on compare the running program files with a hash the author
+published for that PULSE release (together with `core.PULSE_VERSION`). This is a sanity check, not a security boundary: an add-on runs
+inside PULSE with the same rights, so code that was changed on purpose could also change what it reports. Never rely on it to protect secrets.
+To get the hash of a checkout, run `python3 -c "from pulseos.addons import AddonCore; print(AddonCore('x').program_hash())"` from the PULSE folder.
+
+`python3 tools/addon_check.py` reports the declared range and which of the three cases applies to the PULSE it runs from.
+
+## Updating without losing settings
+
+Installing a **newer** version of an add-on replaces it: the old code and the add-on's data folder are deleted and the new version is
+unpacked fresh. (Installing the same or an older version is refused.) To spare the user from setting the add-on up again, the **new**
+version lists what must survive in `keep`:
+
+```json
+"keep": ["config.json", "accounts/", "db/library.sqlite"]
+```
+
+- Paths are relative to the add-on's data folder (`data_dir` in `register()`), written with `/`. A trailing `/` is optional; a folder keeps everything inside it.
+- They are copied out before the old data is deleted and copied back after, unchanged. A path that does not exist is skipped.
+- `code/` cannot be kept, absolute paths and `..` are rejected, and at most 40 paths are accepted.
+- The list that counts is the one in the version being installed, so a new version can start keeping a file an older one did not declare.
+- Everything not listed is deleted, so caches and temporary files never pile up. If a kept file's format changes, the new version must read the old one (or migrate it on first start).
+- The Install screen on the TV tells the user what is kept ("Your settings and sign-ins stay (config.json, accounts/)").
+
+## Removing an add-on
+
+Remove deletes **everything** that belongs to the add-on, not just its code:
+
+- the add-on folder, including its data folder and everything under `keep`;
+- its tile on Home, its position, custom name and icon, its entry in recent apps, and its place in every profile's hidden or "other" list;
+- its Continue Watching items in every profile;
+- remote button mappings that open it;
+- a file of it that was sent from the phone and is still waiting;
+- the Python packages that **its install added** and that PULSE or another add-on does not also need (packages that were already on the TV box are never removed).
+
+The one thing PULSE cannot clear is what the add-on's *web pages* stored in the browser (localStorage, cookies): the TV browser shares one
+storage area for all of PULSE. Keep anything that must be forgotten in `data_dir` instead. Removing needs a restart of PULSE, as installing does.
+
+## Confirmation pop-ups
+
+After an add-on is installed or updated, PULSE shows a confirmation pop-up on the TV ("Demo Add-on updated to 1.1.0") with a **Restart now** button.
+If it was installed from a terminal (`python -m pulseos.addons install`), the pop-up appears the next time PULSE starts. When PULSE itself has been
+updated it shows "PULSE is now version x.y.z" once, with confetti. Add-on pop-ups have no confetti.
 
 ## Search contract
 
@@ -182,8 +278,9 @@ Report every few seconds while playing, not on every frame.
 
 ## Managing add-ons
 
-Settings → Add-ons lists them; choose one to turn it off or remove it. On the box: `python -m pulseos.addons install|list|remove`.
-Installed add-ons live in `~/.local/share/pulse/addons/<id>/code`; their data is `~/.local/share/pulse/addons/<id>/`.
+Settings → Add-ons lists them; choose one to turn it off or remove it (removing deletes everything, see above). On the box:
+`python -m pulseos.addons install|list|remove`. Installed add-ons live in `~/.local/share/pulse/addons/<id>/code`; their data is
+`~/.local/share/pulse/addons/<id>/` (the code folder is inside it).
 
 ## Checking add-ons in CI
 

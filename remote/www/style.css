@@ -136,3 +136,9 @@ nav button.active .icon { color: var(--accent); }
 #chat .strip button { flex: 0 0 96px; display: flex; flex-direction: column; gap: 6px; padding: 0; background: none; border: 0; text-align: left; scroll-snap-align: start; }
 #chat .strip img { width: 96px; height: 144px; object-fit: cover; border-radius: 10px; background: var(--raised); }
 #chat .strip small { font-size: 12px; line-height: 1.25; color: #c9cedb; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+.app-update { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(5, 6, 9, .86); }
+.app-update .card { width: min(420px, 100%); background: var(--panel); border: 1px solid var(--stroke); border-radius: 22px; padding: 26px 22px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
+.app-update h2 { font-size: 20px; font-weight: 600; }
+.app-update p { color: var(--dim); line-height: 1.5; font-size: 15px; }
+.app-update a.primary { display: block; padding: 14px; border-radius: 14px; background: var(--accent); color: #fff; font-weight: 600; text-decoration: none; }

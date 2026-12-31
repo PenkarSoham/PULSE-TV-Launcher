@@ -118,6 +118,15 @@ def check_manifest(code, report, addons):
     unknown = [c for c in m["capabilities"] if c not in addons.CAPABILITIES]
     if unknown:
         report.warn("manifest", f"unknown capabilities ignored by PULSE: {', '.join(unknown)} (known: {', '.join(addons.CAPABILITIES)})")
+    fit = addons.compatibility(m)
+    if not (m["pulse"]["min"] or m["pulse"]["max"]):
+        report.warn("pulse version", 'no "pulse": {"min": ..., "max": ...} range in the manifest; users cannot be told if PULSE is too old or too new')
+    elif fit["status"] == "ok":
+        report.ok("pulse version", f"built for PULSE {m['pulse']['min'] or 'any'} to {m['pulse']['max'] or 'any'}; this PULSE ({fit['pulse_version']}) is inside the range")
+    else:
+        report.warn("pulse version", f"built for PULSE {m['pulse']['min'] or 'any'} to {m['pulse']['max'] or 'any'}; this PULSE is {fit['pulse_version']} ({fit['status']})")
+    if m["keep"]:
+        report.ok("keep", f"an update keeps: {', '.join(m['keep'])}")
     if m["tv_ui"] and "tv_dpad" not in m["capabilities"]:
         report.warn("manifest", '"tv_ui": true without the "tv_dpad" capability')
     if "direct_search" in m["capabilities"]:

@@ -7,6 +7,7 @@ const store = {
   get: key => { try { return localStorage.getItem(key) || ''; } catch { return ''; } },
   set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } },
 };
+const APP_VERSION = '2.5.0';   // this app's version: keep equal to "version" in remote/package.json
 const servedByTv = location.pathname.startsWith('/remote');
 let base = store.get('pulse_base');
 let token = store.get('pulse_token');
@@ -86,7 +87,26 @@ $('#pair-form').addEventListener('submit', async e => {
   showApp();
 });
 
+/* Once per connection the TV says which phone app version it expects. The browser version served by the TV is always current. */
+const versionKey = v => String(v || '').split('.').map(n => parseInt(n, 10) || 0);
+const olderThan = (a, b) => { const x = versionKey(a), y = versionKey(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
+async function checkAppVersion() {
+  if (servedByTv) return;
+  const ping = await api('/api/ping', { quiet: true, timeout: 6000 });
+  const want = ping.ok && ping.remote;
+  if (!want || !olderThan(APP_VERSION, want.latest)) return;
+  const required = olderThan(APP_VERSION, want.min);
+  const box = el('div', { class: 'app-update', role: 'alertdialog' }, el('div', { class: 'card' },
+    el('h2', {}, required ? 'Update PULSE Remote' : 'A newer PULSE Remote is available'),
+    el('p', {}, required ? `This TV runs PULSE ${ping.version} and needs PULSE Remote ${want.min} or newer to work properly. You have ${APP_VERSION}.`
+      : `You have ${APP_VERSION}; the latest is ${want.latest}. It works with this TV, but the update adds the newest features.`),
+    el('a', { class: 'primary', href: want.download, target: '_blank', rel: 'noopener' }, 'Get the update'),
+    required ? null : el('button', { onclick: () => box.remove() }, 'Later')));
+  document.body.append(box);
+}
+
 async function showApp() {
+  checkAppVersion();
   $('#connect').hidden = true;
   $('#app').hidden = false;
   $('#power-button').hidden = false;

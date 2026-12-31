@@ -155,6 +155,7 @@ class Store:
 DEFAULT_SETTINGS = {
     "setup_done": False,
     "language": "en",
+    "seen_version": "",             # last PULSE version whose "updated" popup was shown
     "appearance": "scenes",            # scenes | classic
     "scene": "night",
     "scene_cycle": False,
@@ -323,6 +324,27 @@ def add_continue(entry):
         merged = {**old, **{k: v for k, v in entry.items() if v not in (None, "")}, "seen": int(time.time())}
         p["continue"] = ([merged] + [c for c in p["continue"] if c["key"] != entry["key"]])[:30]
     profiles.edit(fn)
+
+
+def purge_app(app_id):
+    """Forget an app everywhere: its tile, order, name, icon, recents, Continue Watching and remote button mappings."""
+    def profile(data):
+        for p in data["profiles"]:
+            for key in ("order", "hidden", "other", "recents"):
+                p[key] = [a for a in p.get(key, []) if a != app_id]
+            for key in ("names", "icons"):
+                p.get(key, {}).pop(app_id, None)
+            p["continue"] = [c for c in p.get("continue", []) if c.get("app") != app_id and c.get("addon") != app_id]
+    profiles.edit(profile)
+
+    def mapping(data):
+        for taps in data.get("button_map", {}).values():
+            for n, action in list(taps.items()):
+                if action == f"app:{app_id}":
+                    taps.pop(n)
+    settings.edit(mapping)
+    events.push("apps")
+    events.push("history")
 
 
 def report_addon_watch(addon_id, item):

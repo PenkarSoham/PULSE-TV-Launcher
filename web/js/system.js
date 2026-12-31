@@ -8,43 +8,66 @@ const progressBar = percent => h('div', { class: 'progressbar' }, h('i', { style
 let integrityLayer = null;
 function showIntegrity() {
   if (integrityLayer) return;
-  const body = h('div', { class: 'column' });
-  integrityLayer = ui.open(h('div', { class: 'sheet wide' }, h('div', { class: 'heading' }, h('span', { class: 'badge warn' }, icon('shield')),
-    h('h1', {}, 'System integrity check')), body), { cls: 'solid', locked: true });
-  const layer = integrityLayer;
+  const canvas = h('canvas', { class: 'p-fx' });
+  const title = h('h1', { class: 'p-title' }, 'Checking your system');
+  const sub = h('p', { class: 'p-sub' });
+  let mark = h('div', { class: 'p-logo' });
+  const fill = h('i', { style: 'transform:scaleX(0)' });
+  const bar = h('div', { class: 'p-bar' }, fill);
+  const pct = h('div', { class: 'p-pct' }, '0%');
+  const note = h('p', { class: 'p-note' }, 'Please do not switch off or unplug the Raspberry Pi.');
+  const results = h('div', { class: 'p-results', hidden: true });
+  const buttons = h('div', { class: 'p-buttons', hidden: true });
+  const stop = ps5Backdrop(canvas);
+  const layer = integrityLayer = ui.open(h('div', { class: 'p-screen' }, canvas,
+    h('div', { class: 'p-center' }, mark, title, sub, bar, pct, results, buttons, note)),
+  { cls: 'solid ps5', locked: true, onClose: () => { stop(); integrityLayer = null; } });
   const glyph = { ok: 'checkCircle', warn: 'alert', fail: 'close' }, rank = { fail: 0, warn: 1, ok: 2 };
-  let shape = '';
+  const proceed = async () => {
+    const a = await post('/api/integrity/ack');
+    if (!a.ok) return;
+    ui.close(layer);
+    afterBoot();
+  };
+  let shape = '', timer = null;
   const update = async () => {
     const r = await api('/api/integrity', { quiet: true });
     if (layer !== integrityLayer) return;
     if (r.ok) {
       const busy = r.running || r.repairing;
-      const next = JSON.stringify([r.progress, r.step, r.results.length, busy]);
+      fill.style.transform = `scaleX(${r.progress / 100})`;
+      pct.textContent = `${r.progress}%`;
+      const next = JSON.stringify([r.step, r.results.length, busy, r.repairing]);
       if (next !== shape) {
         shape = next;
         const bad = r.results.filter(x => x.status === 'fail').length, warn = r.results.filter(x => x.status === 'warn').length;
         const focusedRepair = document.activeElement?.dataset.repair !== undefined;
-        body.replaceChildren(...[
-          r.unclean ? h('p', {}, 'The Raspberry Pi lost power or was not switched off with PULSE’s Shut down button. Please wait while the system is checked. Do not unplug it.') : null,
-          progressBar(r.progress),
-          h('p', {}, r.repairing ? 'Repairing. This can take several minutes…' : busy ? `${r.step}… ${r.progress}%` : bad ? `${bad} problem(s) need attention.` : warn ? `Check finished with ${warn} warning(s).` : 'No problems found.'),
-          // While checking, the newest result stays in view.
-          h('div', { class: 'scroll' }, (busy ? [...r.results].reverse() : [...r.results].sort((a, b) => rank[a.status] - rank[b.status]))
-            .map(x => h('div', { class: 'item' }, icon(glyph[x.status], `status-${x.status}`), h('span', { class: 'main' }, x.name, h('small', {}, x.detail))))),
-          busy ? null : h('div', { class: 'buttons' },
-            bad || r.broken.length ? focusable({ class: 'btn', 'data-repair': true, onclick: () => post('/api/integrity/repair') }, 'Repair') : null,
-            focusable({ class: 'btn primary', 'data-autofocus': true, onclick: async () => {
-              const a = await post('/api/integrity/ack');
-              if (!a.ok) return;
-              ui.close(layer);
-              integrityLayer = null;
-              afterBoot();
-            } }, 'Continue')),
-        ].filter(Boolean));
-        if (!busy && ui.top === layer && !focusedRepair) ui.focusFirst();
+        results.hidden = busy || !r.results.length || (!bad && !warn);
+        buttons.hidden = busy;
+        bar.hidden = pct.hidden = !busy;
+        note.hidden = !busy;
+        if (busy) {
+          title.textContent = r.repairing ? 'Repairing your system' : 'Checking your system';
+          sub.textContent = r.repairing ? 'This can take several minutes.' : r.unclean ? 'The Raspberry Pi lost power or was not switched off with PULSE. A quick check makes sure everything is fine.' : r.step;
+        } else {
+          title.textContent = bad ? 'Your system needs attention' : warn ? 'Check finished with a warning' : 'Everything looks good';
+          sub.textContent = bad ? `${bad} problem(s) found.` : warn ? `${warn} warning(s). PULSE will keep working.` : 'No problems found.';
+          if (!bad && !warn) {
+            const done = h('div', { style: 'height:11rem;display:flex;align-items:center' });
+            done.innerHTML = '<svg class="p-check" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l8 8 15-17"/></svg>';
+            mark.replaceWith(mark = done);
+          }
+          results.replaceChildren(...r.results.filter(x => x.status !== 'ok').sort((a, b) => rank[a.status] - rank[b.status]).map(x =>
+            h('div', { class: 'p-row' }, icon(glyph[x.status], `status-${x.status}`), h('span', {}, x.name, h('small', {}, x.detail)))));
+          buttons.replaceChildren(...[
+            bad || r.broken.length ? focusable({ class: 'p-pill', 'data-repair': true, onclick: () => post('/api/integrity/repair') }, 'Repair') : null,
+            focusable({ class: 'p-pill', 'data-autofocus': true, onclick: proceed }, 'Continue')].filter(Boolean));
+          if (ui.top === layer && !focusedRepair) ui.focusFirst();
+          if (!bad && !warn && !timer) timer = setTimeout(() => { if (layer === integrityLayer) proceed(); }, 2200);
+        }
       }
     }
-    setTimeout(update, 1000);
+    setTimeout(update, 700);
   };
   update();
 }
@@ -54,39 +77,50 @@ let updateLayer = null;
 function showUpdatePrompt(status, manual) {
   if (updateLayer || !status.packages.length) { if (manual) toast('No system updates'); return; }
   const names = status.packages.slice(0, 40).map(p => `${p.name} ${p.new}`);
-  const content = h('div', { class: 'scroll' },
-    h('p', {}, `${status.packages.length} package update(s) are ready for your Raspberry Pi. Install now, or wait?`),
-    h('p', { style: 'font-size:.9rem' }, names.join(', ') + (status.packages.length > 40 ? '…' : '')),
-    h('div', { class: 'buttons' },
-      focusable({ class: 'btn', onclick: () => { post('/api/updates/snooze', { hours: 168 }); ui.close(layer); } }, `${t('later')} (7 days)`),
-      focusable({ class: 'btn', 'data-autofocus': true, onclick: () => { post('/api/updates/snooze', { hours: 24 }); ui.close(layer); } }, `${t('later')} (tomorrow)`),
-      focusable({ class: 'btn primary', onclick: async () => {
+  const layer = updateLayer = ps5Popup({ kicker: t('updates'), title: `${status.packages.length} system update(s) ready`, wide: true,
+    text: names.join(', ') + (status.packages.length > 40 ? '…' : ''),
+    buttons: [
+      { label: `${t('later')} (7 days)`, run: () => post('/api/updates/snooze', { hours: 168 }) },
+      { label: `${t('later')} (tomorrow)`, run: () => post('/api/updates/snooze', { hours: 24 }) },
+      { label: t('update'), primary: true, run: async () => {
         if (!status.helper) return toast('Run ./install.sh once to allow PULSE to install updates');
         const r = await post('/api/updates/apply');
-        if (r.ok) { ui.close(layer); showUpdateProgress(); }
-      } }, t('update'))));
-  const layer = updateLayer = sheet(t('updates'), null, content, { wide: true, onClose: () => { updateLayer = null; } });
+        if (r.ok) showUpdateProgress();
+      } }] });
+  layer.onClose = () => { updateLayer = null; };
 }
 let progressLayer = null;
 function showUpdateProgress() {
   if (progressLayer) return;
-  const body = h('div', { class: 'scroll' });
-  const layer = progressLayer = ui.open(h('div', { class: 'sheet' }, h('h1', {}, 'Installing updates'), body), { cls: 'solid', locked: true });
+  const canvas = h('canvas', { class: 'p-fx' });
+  const title = h('h1', { class: 'p-title' }, 'Installing updates');
+  const sub = h('p', { class: 'p-sub' });
+  const fill = h('i', { style: 'transform:scaleX(0)' });
+  const pct = h('div', { class: 'p-pct' });
+  const buttons = h('div', { class: 'p-buttons', hidden: true });
+  const note = h('p', { class: 'p-note' }, 'Do not switch off or unplug the Raspberry Pi.');
+  const stop = ps5Backdrop(canvas);
+  const layer = progressLayer = ui.open(h('div', { class: 'p-screen' }, canvas,
+    h('div', { class: 'p-center' }, h('div', { class: 'p-logo small' }), title, sub, h('div', { class: 'p-bar' }, fill), pct, buttons, note)),
+  { cls: 'solid ps5', locked: true, onClose: () => { stop(); progressLayer = null; } });
   const update = async () => {
     const r = await api('/api/updates', { quiet: true });
     if (progressLayer !== layer) return;
     if (r.ok) {
       const p = r.progress, running = p.state === 'running';
-      const close = () => { ui.close(layer); progressLayer = null; };
-      body.replaceChildren(...[
-        h('p', {}, running ? 'Do not switch off or unplug the Raspberry Pi.' : p.message),
-        progressBar(p.percent),
-        h('p', {}, `${p.percent}% · ${p.message}`),
-        running ? null : h('div', { class: 'buttons' },
-          focusable({ class: 'btn', 'data-autofocus': true, onclick: close }, p.state === 'done' && r.reboot_required ? t('later') : t('done')),
-          p.state === 'done' && r.reboot_required ? focusable({ class: 'btn primary', onclick: () => post('/api/power', { action: 'restart' }) }, t('restart')) : null),
-      ].filter(Boolean));
-      if (!running) { if (!body.contains(document.activeElement)) ui.focusFirst(); return; }
+      fill.style.transform = `scaleX(${p.percent / 100})`;
+      pct.textContent = `${p.percent}%`;
+      sub.textContent = p.message;
+      note.hidden = !running;
+      if (!running) {
+        title.textContent = p.state === 'done' ? 'Updates installed' : 'Update finished';
+        buttons.hidden = false;
+        buttons.replaceChildren(
+          focusable({ class: 'p-pill', 'data-autofocus': true, onclick: () => ui.close(layer) }, p.state === 'done' && r.reboot_required ? t('later') : t('done')),
+          p.state === 'done' && r.reboot_required ? focusable({ class: 'p-pill', onclick: () => post('/api/power', { action: 'restart' }) }, t('restart')) : null);
+        if (!layer.el.contains(document.activeElement)) ui.focusFirst();
+        return;
+      }
     }
     setTimeout(update, 1500);
   };
@@ -100,11 +134,12 @@ function showAppUpdate(r, manual) {
   if (!L) { if (manual) toast(a.error || `PULSE is up to date (${a.current})`); return; }
   if (appLayer) return;
   const required = a.required;
-  const body = h('div', { class: 'scroll' });
+  const body = h('div', { class: 'p-center', style: 'gap:.9rem' });
   let timer = null, left = 60, button = null;
-  const layer = appLayer = ui.open(h('div', { class: 'sheet wide' },
-    h('h1', {}, required ? 'Required PULSE update' : 'PULSE update available'), body),
-  { cls: required ? 'solid' : '', locked: required, onClose: () => { appLayer = null; clearInterval(timer); } });
+  const canvas = h('canvas', { class: 'p-fx' });
+  const stop = ps5Backdrop(canvas);
+  const layer = appLayer = ui.open(h('div', { class: 'p-screen' }, canvas, body),
+    { cls: 'solid ps5', locked: required, onClose: () => { appLayer = null; clearInterval(timer); stop(); } });
   const watch = async () => {
     const s = await api('/api/updates', { quiet: true });
     if (appLayer !== layer) return;
@@ -114,22 +149,23 @@ function showAppUpdate(r, manual) {
   };
   const install = async () => {
     clearInterval(timer);
-    body.replaceChildren(h('p', {}, `Installing ${L.name}. Do not switch off or unplug the Raspberry Pi.`),
-      h('p', {}, 'PULSE restarts by itself when the update is in.'));
+    body.replaceChildren(h('div', { class: 'p-spin' }), h('h1', { class: 'p-title' }, `Installing ${L.name}`),
+      h('p', { class: 'p-sub' }, 'PULSE restarts by itself when the update is in.'), h('p', { class: 'p-note' }, 'Do not switch off or unplug the Raspberry Pi.'));
     const res = await post('/api/updates/app');
     if (!res.ok) return draw(res.error || 'The update could not start');
     setTimeout(watch, 2500);
   };
   const draw = error => {
     clearInterval(timer);
-    button = focusable({ class: 'btn primary', 'data-autofocus': true, onclick: install }, error ? 'Try again' : t('update'));
+    button = focusable({ class: 'p-pill', 'data-autofocus': true, onclick: install }, error ? 'Try again' : t('update'));
     body.replaceChildren(...[
-      h('p', {}, required ? `${L.name} is required. PULSE may not work correctly until it is installed.`
-        : `${L.name} is ready to install. This TV box has ${a.current}.`),
-      error ? h('p', { style: 'color:#ff8a8a' }, error) : null,
-      L.notes ? h('p', { style: 'font-size:.9rem;white-space:pre-line' }, L.notes.slice(0, 700)) : null,
-      h('div', { class: 'buttons' }, ...[
-        required ? null : focusable({ class: 'btn', onclick: () => { sessionStorage.setItem(`pulse_app_later_${L.tag}`, '1'); ui.close(layer); } }, t('later')),
+      h('div', { class: 'p-logo small' }),
+      h('h1', { class: 'p-title' }, required ? 'Required PULSE update' : 'PULSE update available'),
+      h('p', { class: 'p-sub' }, required ? `${L.name} is required. PULSE may not work correctly until it is installed.` : `${L.name} is ready to install. This TV box has ${a.current}.`),
+      error ? h('p', { class: 'p-sub', style: 'color:#ff8a8a' }, error) : null,
+      L.notes ? h('p', { class: 'p-sub', style: 'white-space:pre-line;font-size:.95rem' }, L.notes.slice(0, 500)) : null,
+      h('div', { class: 'p-buttons' }, ...[
+        required ? null : focusable({ class: 'p-pill', onclick: () => { sessionStorage.setItem(`pulse_app_later_${L.tag}`, '1'); ui.close(layer); } }, t('later')),
         button].filter(Boolean)),
     ].filter(Boolean));
     ui.focusFirst();
@@ -279,6 +315,7 @@ function agentEvent(e) {
 async function refresh() {
   const r = await api('/api/bootstrap', { quiet: true });
   if (!r.ok) return null;
+  P.news = r.news; P.addonNotices = r.addon_notices;
   Object.assign(P, { settings: r.settings, apps: r.apps, profiles: r.profiles, keys: r.keys, actions: r.actions, defaultMap: r.default_map, version: r.version, voices: r.voices, addons: r.addons });
   applyAppearance();
   buildHome();
@@ -307,7 +344,7 @@ const HANDLERS = {
   agent: agentEvent,
   agent_state: e => agentFx.state(e.state),
   caption: e => agentFx.caption(e),
-  addon_staged: e => offerAddon(e.token, e.manifest, e.requirements, e.action, e.installed_version),
+  addon_staged: e => offerAddon(e.token, e.manifest, e.requirements, e.action, e.installed_version, e.compat),
   toast: e => toast(e.text),
   volume: e => volumeToast(e.level, e.muted),
   cast: showCast,
@@ -346,8 +383,28 @@ function route() {
 window.addEventListener('hashchange', route);
 
 /* ---------- start ---------- */
+/* After an update PULSE says so once, with confetti. Add-ons installed or updated from a terminal are announced the same way, without it. */
+function showNews() {
+  const news = P.news, notices = P.addonNotices || [];
+  P.news = null; P.addonNotices = [];
+  const addonCard = () => {
+    if (!notices.length) return;
+    post('/api/ack/addons');
+    const verb = n => n.action === 'update' ? 'updated' : 'installed';
+    ps5Popup({ kicker: 'Add-ons', title: notices.length === 1 ? `${notices[0].name} ${verb(notices[0])}` : `${notices.length} add-ons changed`,
+      text: notices.map(n => `${n.name} ${verb(n)} · version ${n.version}`).join('\n') });
+  };
+  if (!news) return addonCard();
+  post('/api/ack/news');
+  const layer = ps5Popup({ kicker: 'Updated', title: `PULSE is now version ${news.version}`, party: true,
+    text: news.notes || `Updated from ${news.previous}.` });
+  layer.onClose = addonCard;
+  return true;
+}
+
 async function afterBoot() {
   if (!P.settings.setup_done) return openSetup();
+  showNews();
   const r = await api('/api/updates', { quiet: true });
   if (!r.ok) return;
   if (r.progress.state === 'running') showUpdateProgress();
@@ -357,6 +414,7 @@ async function afterBoot() {
 async function start() {
   const boot = $('#boot');
   const seen = sessionStorage.getItem('pulse_booted');
+  const intro = seen ? null : bootIntro($('#boot-canvas'));
   if (seen) boot.remove();
   let first = await refresh();
   while (!first) { await new Promise(r => setTimeout(r, 1000)); first = await refresh(); }
@@ -369,7 +427,8 @@ async function start() {
   post('/api/overlay/close');
   if (!seen) {
     sessionStorage.setItem('pulse_booted', '1');
-    setTimeout(() => { boot.style.opacity = '0'; setTimeout(() => boot.remove(), 700); }, 900);
+    // Black, the logo lights up and flies off the screen, a beat of black, then Home fades in. Home is already built underneath.
+    intro.open().then(() => revealHome(boot));
   }
   loadRails();
   poll();

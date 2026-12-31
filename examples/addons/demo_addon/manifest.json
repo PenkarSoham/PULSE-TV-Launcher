@@ -9,7 +9,24 @@
   "mount_prefix": "/addon/demo_addon",
   "data_subdir": "addons/demo_addon",
   "tv_ui": true,
-  "capabilities": ["tv_dpad", "continue_watching", "direct_search", "direct_play"],
-  "routes": {"search": "/api/search"},
-  "app_tile": {"id": "demo_addon", "name": "Demo Add-on", "category": "media", "tv_ui": true}
+  "capabilities": [
+    "tv_dpad",
+    "continue_watching",
+    "direct_search",
+    "direct_play"
+  ],
+  "routes": {
+    "search": "/api/search"
+  },
+  "app_tile": {
+    "id": "demo_addon",
+    "name": "Demo Add-on",
+    "category": "media",
+    "tv_ui": true
+  },
+  "pulse": {
+    "min": "2.2.0",
+    "max": "2.9"
+  },
+  "keep": []
 }

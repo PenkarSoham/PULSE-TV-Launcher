@@ -1,0 +1,66 @@
+/* Part of PULSE TV Launcher. Copyright 2026 Soham Penkar. SPDX-License-Identifier: Apache-2.0 */
+/* Console-style boot, integrity check, update popups and confetti. Colours come from the logo. */
+:root { --p-cyan: #6accdc; --p-sky: #58a2dc; --p-blue: #436cb2; --p-indigo: #4e4790; --p-deep: #231d50; --p-rose: #c987ad; --p-peach: #d3807a; }
+
+/* The logo as a mask, so a light can sweep across its shape. */
+.p-logo { position: relative; width: 11rem; height: 11rem; background: url(/static/pulse/mark.png) center / contain no-repeat; }
+.p-logo::after { content: ""; position: absolute; inset: 0; -webkit-mask: url(/static/pulse/mark.png) center / contain no-repeat; mask: url(/static/pulse/mark.png) center / contain no-repeat;
+  background: linear-gradient(105deg, transparent 38%, rgba(255,255,255,.85) 50%, transparent 62%) -160% 0 / 260% 100% no-repeat; animation: p-sheen 2.4s 1.5s ease-in-out both; }
+.p-logo.small { width: 6rem; height: 6rem; }
+.p-logo.small::after { animation-delay: .5s; }
+@keyframes p-sheen { to { background-position: 160% 0; } }
+
+.p-bg { background: var(--bg); }
+.p-fx { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* ---------- boot: drawn on one canvas by bootIntro() in ps5.js ---------- */
+#boot { position: fixed; inset: 0; z-index: 100; background: #000; }
+#boot canvas { display: block; width: 100%; height: 100%; }
+
+/* ---------- full screens (integrity check) ---------- */
+.layer.ps5 { background: var(--bg); overflow: hidden; }
+.p-screen { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+.p-center { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; width: min(46rem, 90vw); gap: 1rem; animation: rise .6s var(--ease) both; }
+.p-title { font-size: 2.3rem; font-weight: 300; letter-spacing: .02em; margin-top: 1rem; color: var(--text); }
+.p-sub { color: var(--dim); font-size: 1.1rem; line-height: 1.5; min-height: 1.6em; max-width: 36rem; }
+.p-bar { width: 26rem; height: .28rem; border-radius: 1rem; background: rgba(255,255,255,.14); overflow: hidden; margin-top: .6rem; }
+.p-bar i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left; transition: transform .5s ease; }
+.p-pct { color: var(--text); font-size: 1.05rem; font-variant-numeric: tabular-nums; letter-spacing: .12em; }
+.p-note { color: var(--dim); opacity: .7; font-size: .95rem; margin-top: 1.2rem; }
+.p-results { width: 100%; max-height: 30vh; overflow: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: .4rem; text-align: left; margin-top: .4rem; }
+.p-row { display: flex; gap: .8rem; align-items: center; padding: .65rem 1rem; border-radius: .9rem; background: var(--raised); }
+.p-row small { display: block; color: var(--dim); font-size: .85rem; }
+.p-row .status-ok { color: #6fe3a5; } .p-row .status-warn { color: #ffcc66; } .p-row .status-fail { color: #ff7a85; }
+.p-buttons { display: flex; gap: 1rem; margin-top: 1.2rem; }
+.p-pill { min-width: 9rem; padding: .85rem 2.2rem; border-radius: 3rem; background: var(--raised-2); color: var(--text); font-size: 1.1rem; font-weight: 500; display: inline-flex; justify-content: center; }
+.p-pill:focus { background: var(--focus-bg); color: var(--focus-text); transform: scale(1.06); }
+.p-check { width: 5rem; height: 5rem; }
+.p-check circle { fill: none; stroke: var(--accent); stroke-width: 3; stroke-dasharray: 151; stroke-dashoffset: 151; animation: p-draw .9s ease-out forwards; }
+.p-check path { fill: none; stroke: #fff; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 40; stroke-dashoffset: 40; animation: p-draw .5s .7s ease-out forwards; }
+@keyframes p-draw { to { stroke-dashoffset: 0; } }
+.p-spin { width: 3.2rem; height: 3.2rem; border-radius: 50%; border: .22rem solid rgba(255,255,255,.14); border-top-color: var(--accent); animation: p-turn 1s linear infinite; }
+@keyframes p-turn { to { transform: rotate(360deg); } }
+
+/* ---------- popups ---------- */
+.layer.p-pop { background: rgba(5, 6, 9, .78); }
+.p-card { position: relative; width: min(42rem, 92vw); padding: 2.6rem 2.8rem 2.2rem; border-radius: 1.8rem; text-align: center; display: flex; flex-direction: column; align-items: center; gap: .9rem;
+  background: var(--panel); border: 1px solid var(--stroke); box-shadow: 0 1.6rem 4rem rgba(0,0,0,.5); animation: p-pop .5s cubic-bezier(.2,1.1,.3,1) both; }
+.p-card .p-kicker { color: var(--accent); font-size: .9rem; letter-spacing: .28em; text-transform: uppercase; }
+.p-card h1 { font-size: 2.2rem; font-weight: 400; letter-spacing: -.01em; color: var(--text); }
+.p-card p { color: var(--dim); font-size: 1.08rem; line-height: 1.55; white-space: pre-line; }
+.p-card .p-buttons { margin-top: 1rem; }
+.p-card.wide { width: min(50rem, 92vw); }
+.p-card .p-warn { color: #ffcc66; font-size: .98rem; }
+@keyframes p-pop { from { opacity: 0; transform: translateY(1.6rem) scale(.94); } to { opacity: 1; transform: none; } }
+#confetti { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 200; pointer-events: none; }
+
+/* ---------- Home fades in after the boot ---------- */
+#boot.reveal { animation: hi-boot 1.2s ease-in forwards; pointer-events: none; }
+#wash { position: fixed; inset: 0; z-index: 99; pointer-events: none; background: radial-gradient(ellipse 70% 60% at 50% 58%, rgba(94,139,255,.38), rgba(94,139,255,.12) 45%, rgba(94,139,255,0) 75%); animation: hi-wash 2.1s ease-in-out forwards; }
+body.home-in #stage { animation: hi-stage 1.8s cubic-bezier(.2,.7,.2,1) backwards; }
+body.home-in #topbar, body.home-in #clock-layer { animation: hi-rise 1.1s cubic-bezier(.2,.7,.2,1) .35s backwards; }
+body.home-in #home { animation: hi-rise 1.2s cubic-bezier(.2,.7,.2,1) .55s backwards; }
+@keyframes hi-boot { from { opacity: 1; } to { opacity: 0; } }
+@keyframes hi-wash { 0% { opacity: 0; } 30% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes hi-stage { from { opacity: 0; transform: scale(1.1); } to { opacity: 1; transform: none; } }
+@keyframes hi-rise { from { opacity: 0; transform: translateY(2.2rem) scale(.985); } to { opacity: 1; transform: none; } }

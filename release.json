@@ -1,4 +1,4 @@
 {
   "compulsory": false,
-  "notes": "New setting: Show mouse pointer (Settings > Remote). Turn it on to use a mouse or trackpad with PULSE; it is off by default."
+  "notes": "New logo and a console-style start-up, system check and update screens. PULSE now says when it has been updated (with confetti), and when an add-on is installed or updated. Add-ons can read the PULSE version and declare which versions they support, keep files when they update, and are removed completely. The system check is much faster. The phone app tells you when it is out of date."
 }

@@ -404,5 +404,93 @@ class Updates(unittest.TestCase):
         self.assertEqual(addons.install(self.pkg("0.1.0"), run_pip=False)["action"], "install")
 
 
+# ---------- PULSE version range, kept files on update, complete removal, confirmation notices ----------
+
+class VersionsKeepAndPurge(unittest.TestCase):
+    ID = "kp"
+
+    def pkg(self, version, keep=None, pulse=None, extra=None):
+        over = {"keep": keep} if keep is not None else {}
+        if pulse is not None:
+            over["pulse"] = pulse
+        m = manifest(id=self.ID, version=version, mount_prefix=f"/addon/{self.ID}", data_subdir=f"addons/{self.ID}", **over)
+        return package({"manifest.json": json.dumps(m), "addon.py": ADDON_PY, **(extra or {})})
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(addons.ADDONS / self.ID, ignore_errors=True)
+        addons.clear_notices()
+
+    def test_compatibility_ranges(self):
+        fit = lambda low, high, v: addons.compatibility({"pulse": {"min": low, "max": high}}, v)["status"]
+        self.assertEqual(fit("2.4.0", "2.9", "2.5.0"), "ok")
+        self.assertEqual(fit("2.6.0", "", "2.5.0"), "pulse_too_old")
+        self.assertEqual(fit("", "2.9", "3.0.0"), "pulse_too_new")
+        self.assertEqual(fit("", "2.9", "2.9.7"), "ok", "a max of 2.9 covers every 2.9.x")
+        self.assertEqual(fit("", "2.9.3", "2.9.4"), "pulse_too_new")
+        self.assertEqual(fit("", "", "9.9.9"), "ok")
+
+    def test_bad_ranges_and_keep_paths_are_refused(self):
+        for over in ({"pulse": {"min": "x"}}, {"pulse": {"min": "3.0", "max": "2.0"}}, {"pulse": "2.5"},
+                     {"keep": "config.json"}, {"keep": ["../etc"]}, {"keep": ["/abs"]}, {"keep": ["code/addon.py"]}):
+            with self.assertRaises(addons.AddonError, msg=over):
+                addons.validate_manifest(manifest(**over))
+        self.assertEqual(addons.validate_manifest(manifest(keep=["config.json", "accounts/"]))["keep"], ["config.json", "accounts"])
+
+    def test_an_addon_that_needs_a_newer_pulse_is_refused_and_one_for_an_older_pulse_is_not(self):
+        with self.assertRaises(addons.AddonError):
+            addons.install(self.pkg("1.0.0", pulse={"min": "99.0.0"}), run_pip=False)
+        self.assertIsNone(addons.installed_version(self.ID))
+        info = addons.inspect_package(self.pkg("1.0.0", pulse={"max": "0.1"}))
+        self.assertEqual(info["compat"]["status"], "pulse_too_new")
+        addons.install(self.pkg("1.0.0", pulse={"max": "0.1"}), run_pip=False)
+        self.assertEqual(addons.installed_version(self.ID), "1.0.0")
+
+    def test_the_addon_can_read_the_pulse_version(self):
+        from pulseos import __version__
+        c = addons.AddonCore(self.ID)
+        self.assertEqual(c.PULSE_VERSION, __version__)
+        self.assertEqual(c.pulse_version, __version__)
+        self.assertTrue(c.is_compatible("0.1"))
+        self.assertFalse(c.is_compatible("99.0"))
+        self.assertEqual(len(c.program_hash()), 64)
+
+    def test_an_update_keeps_only_the_files_the_manifest_lists(self):
+        addons.install(self.pkg("1.0.0"), run_pip=False)
+        base = addons.ADDONS / self.ID
+        (base / "config.json").write_text('{"user": "me"}')
+        (base / "accounts").mkdir()
+        (base / "accounts" / "a.json").write_text("token")
+        (base / "cache.bin").write_text("junk")
+        addons.install(self.pkg("1.1.0", keep=["config.json", "accounts/", "missing.txt"]), run_pip=False)
+        self.assertEqual((base / "config.json").read_text(), '{"user": "me"}')
+        self.assertEqual((base / "accounts" / "a.json").read_text(), "token")
+        self.assertFalse((base / "cache.bin").exists())
+        self.assertTrue((base / "code" / "addon.py").is_file())
+
+    def test_removing_deletes_everything_that_belongs_to_the_addon(self):
+        addons.install(self.pkg("1.0.0"), run_pip=False)
+        base = addons.ADDONS / self.ID
+        (base / "data.json").write_text("{}")
+        core.apps_store.edit(lambda apps: apps.append({"id": self.ID, "name": "Kp", "url": "x", "addon": self.ID}))
+        core.add_continue({"key": f"addon:{self.ID}:1", "app": self.ID, "title": "T", "addon": self.ID})
+        core.profiles.edit(lambda d: d["profiles"][0].update(order=[self.ID, "youtube"], recents=[self.ID], names={self.ID: "X"}))
+        addons.remove(self.ID)
+        self.assertFalse(base.exists())
+        self.assertFalse(any(a["id"] == self.ID for a in core.apps_store.get()))
+        p = core.profiles.get()["profiles"][0]
+        self.assertEqual((p["order"], p["recents"], p["names"]), (["youtube"], [], {}))
+        self.assertFalse([c for c in p["continue"] if c.get("addon") == self.ID])
+        self.assertFalse([n for n in addons.notices() if n["id"] == self.ID])
+
+    def test_installs_and_updates_leave_a_notice_until_it_is_cleared(self):
+        addons.install(self.pkg("1.0.0"), run_pip=False)
+        addons.install(self.pkg("1.0.1"), run_pip=False)
+        notes = [n for n in addons.notices() if n["id"] == self.ID]
+        self.assertEqual([(n["action"], n["version"]) for n in notes], [("update", "1.0.1")])
+        addons.clear_notices()
+        self.assertEqual(addons.notices(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

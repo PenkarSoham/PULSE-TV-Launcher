@@ -10,6 +10,13 @@ PULSE updates itself from the public [GitHub releases](https://github.com/Penkar
 | `debug-releases` | Early builds for testing. | **Only by hand**: pushing does nothing. Open **Actions > Release > Run workflow**, choose the `debug-releases` branch, and it publishes a **pre-release** tagged `v<version>-debug.<run>`. |
 | `releases` | Stable releases for everyone. | Pushing runs the tests and publishes a **release** tagged `v<version>`. |
 
+The phone app checks its own version each time it connects (`REMOTE_LATEST` and `REMOTE_MIN` in `pulseos/__init__.py`, and `APP_VERSION`
+in `remote/www/app.js`, which must equal `version` in `remote/package.json`). Older than `REMOTE_LATEST`: an optional "newer version
+available" pop-up. Older than `REMOTE_MIN`: a "needs an update" pop-up. Raise `REMOTE_MIN` only when the TV needs something the old app lacks.
+The phone app opened in a browser through the TV is always current and is never checked.
+
+After PULSE updates, the TV shows "PULSE is now version x.y.z" once, with confetti (it remembers `seen_version` in its settings).
+
 Each release carries the phone APK. It is rebuilt only when `remote/` (or the APK workflow) changed since the previous
 release; otherwise the previous release's APK is attached again, which saves several minutes.
 

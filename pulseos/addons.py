@@ -26,7 +26,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
-from . import core
+from . import __version__, core
 from .core import DATA, ROOT, log
 
 ADDONS = DATA / "addons"
@@ -41,7 +41,9 @@ SEARCH_TIMEOUT = 15                          # seconds an add-on may take to ans
 # A requirement is a plain package name with optional version bounds: no URLs, paths, options or markers.
 REQUIREMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]+\])?\s*((==|>=|<=|~=|!=|<|>)\s*[A-Za-z0-9.*+!_-]+\s*,?\s*)*")
 
-state = core.Store("addons", {"disabled": []})
+KEEP = re.compile(r"[A-Za-z0-9._-][A-Za-z0-9._ /-]{0,119}")
+MAX_KEEP = 40
+state = core.Store("addons", {"disabled": [], "notices": []})
 loaded = {}                                  # id -> {"manifest", "tile", "prefix", "search", "error"}
 _staged = {}                                 # token -> (path, manifest, expires)
 _lock = threading.RLock()
@@ -84,14 +86,70 @@ def validate_manifest(raw, code_dir=None):
             raise AddonError("routes.search must be a path such as /api/search")
     routes.setdefault("search", "/api/search")
     tile = raw.get("app_tile") if isinstance(raw.get("app_tile"), dict) else {}
+    pulse = pulse_range(raw.get("pulse"))
+    keep = keep_paths(raw.get("keep"))
     tv_ui = bool(raw.get("tv_ui", tile.get("tv_ui", False)))
     return {
         "id": addon_id, "name": str(raw.get("name") or addon_id)[:60], "version": str(raw.get("version") or "0")[:20],
         "description": str(raw.get("description") or "")[:300], "mount_prefix": prefix_of(addon_id),
         "data_subdir": data_subdir, "entrypoint": entry, "tv_ui": tv_ui, "capabilities": caps, "routes": routes,
+        "pulse": pulse, "keep": keep,
         "app_tile": {"name": str(tile.get("name") or raw.get("name") or addon_id)[:40],
                      "category": str(tile.get("category") or "media")[:20], "tv_ui": tv_ui},
     }
+
+
+def pulse_range(raw):
+    """The PULSE versions an add-on was built for: {"min": "2.4.0", "max": "2.9"} (either may be left out)."""
+    if raw in (None, {}):
+        return {"min": "", "max": ""}
+    if not isinstance(raw, dict):
+        raise AddonError('"pulse" must look like {"min": "2.4.0", "max": "2.9.9"}')
+    out = {}
+    for key in ("min", "max"):
+        value = str(raw.get(key) or "").strip()
+        if value and not re.fullmatch(r"\d+(\.\d+){0,3}", value):
+            raise AddonError(f'pulse.{key} must be a version such as 2.4.0')
+        out[key] = value
+    if out["min"] and out["max"] and version_key(out["min"]) > version_key(out["max"]):
+        raise AddonError("pulse.min is higher than pulse.max")
+    return out
+
+
+def keep_paths(raw):
+    """Files and folders inside the add-on's data folder that an update leaves alone (relative paths)."""
+    if raw in (None, []):
+        return []
+    if not isinstance(raw, list):
+        raise AddonError('"keep" must be a list of relative paths, for example ["config.json", "accounts/"]')
+    out = []
+    for item in raw[:MAX_KEEP]:
+        raw_path = str(item).strip().replace("\\", "/")
+        path = raw_path.strip("/")
+        parts = Path(path).parts
+        if raw_path.startswith("/") or not path or not KEEP.fullmatch(path) or ".." in parts or parts[0] == "code" or "." in parts:
+            raise AddonError(f"Cannot keep “{str(item)[:40]}”: use a path inside the add-on's data folder, not code/")
+        out.append(path)
+    return out
+
+
+def compatibility(manifest, version=None):
+    """How this PULSE fits the add-on's declared range: ok, pulse_too_old (PULSE is older than min) or
+    pulse_too_new (PULSE is newer than max). An add-on that declares no range is always ok."""
+    current = version_key(version or __version__)
+    low, high = manifest["pulse"]["min"], manifest["pulse"]["max"]
+    status = "ok"
+    if low and current < version_key(low):
+        status = "pulse_too_old"
+    elif high and current > version_key(high) and not _within(high, version or __version__):
+        status = "pulse_too_new"
+    return {"status": status, "pulse_version": version or __version__, "min": low, "max": high}
+
+
+def _within(high, current):
+    """A max of 2.9 covers every 2.9.x release."""
+    given = version_key(high)
+    return bool(given) and version_key(current)[:len(given)] == given and len(re.findall(r"\d+", high)) < 3
 
 
 def version_key(version):
@@ -181,7 +239,8 @@ def inspect_package(path):
         manifest = _safe_extract(Path(path), tmp)
         action, current = install_action(manifest)
         return {"manifest": manifest, "requirements": requirements_of(tmp), "installed": manifest["id"] in installed_ids(),
-                "action": action, "installed_version": current, "size": Path(path).stat().st_size}
+                "action": action, "installed_version": current, "size": Path(path).stat().st_size,
+                "compat": compatibility(manifest)}
 
 
 def stage(path):
@@ -214,8 +273,10 @@ def staged(token):
 def install(path, run_pip=True):
     """Unpack an add-on into the data folder, install its requirements, and record it. Needs a restart to load.
 
-    A newer version of an installed add-on replaces it completely: the old code and all of the add-on's saved data
-    are deleted and a fresh copy is installed. The same or an older version is refused."""
+    A newer version of an installed add-on replaces it: the old code and the add-on's saved data are deleted and a
+    fresh copy is installed, except the files and folders the new manifest lists under "keep", which stay exactly as
+    they were (so the add-on does not need to be set up again). The same or an older version is refused. An add-on
+    that needs a newer PULSE than this one is refused; one built for an older PULSE is installed with a warning."""
     with _lock, tempfile.TemporaryDirectory(prefix="pulse-addon-") as tmp:
         manifest = _safe_extract(Path(path), tmp)
         addon_id = manifest["id"]
@@ -224,37 +285,142 @@ def install(path, run_pip=True):
             raise AddonError(f"{manifest['name']} {manifest['version']} is already installed")
         if action == "older":
             raise AddonError(f"A newer version of {manifest['name']} ({current}) is already installed")
+        fit = compatibility(manifest)
+        if fit["status"] == "pulse_too_old":
+            raise AddonError(f"{manifest['name']} needs PULSE {fit['min']} or newer. This TV box has {fit['pulse_version']}: update PULSE first")
         wanted = requirements_of(tmp)
         if wanted and run_pip:
             req = Path(tmp) / "requirements.txt"
+            before = _installed_packages([_package_name(r) for r in wanted])
             code, _, err = core.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--quiet",
                                      "--only-binary", ":all:", "-r", str(req)], timeout=900)
             if code != 0:
                 raise AddonError("Could not install the add-on's requirements: " + (err.strip().splitlines() or ["pip failed"])[-1][:120])
+        else:
+            before = None
         base = ADDONS / addon_id
+        kept = Path(tmp).with_name(Path(tmp).name + "-keep")
         if action == "update":
-            shutil.rmtree(base, ignore_errors=True)       # a fresh copy: nothing of the old version is kept
+            _stash_kept(base, manifest["keep"], kept)
+            owned = _read_owned(base)
+            shutil.rmtree(base, ignore_errors=True)       # a fresh copy: only the "keep" paths survive
+        else:
+            owned = []
         base.mkdir(parents=True, exist_ok=True)
+        if action == "update":
+            _restore_kept(kept, base)
+        if before is not None:
+            owned = sorted(set(owned) | (set(_installed_packages([_package_name(r) for r in wanted])) - set(before)))
+        if owned:
+            core.write_atomic(base / OWNED, json.dumps(owned))
         new, old = base / "code.new", base / "code"
         shutil.rmtree(new, ignore_errors=True)
         shutil.copytree(tmp, new)
         shutil.rmtree(old, ignore_errors=True)
         os.replace(new, old)
-        state.edit(lambda d: d.update(disabled=[x for x in d["disabled"] if x != addon_id]))
+        state.edit(lambda d: d.update(disabled=[x for x in d["disabled"] if x != addon_id],
+                                      notices=[n for n in d.get("notices", []) if n.get("id") != addon_id][-9:]
+                                      + [{"id": addon_id, "name": manifest["name"], "version": manifest["version"], "action": action}]))
     if action == "update":
-        log.info("updated add-on %s from %s to %s (old data deleted)", addon_id, current, manifest["version"])
+        log.info("updated add-on %s from %s to %s (kept: %s)", addon_id, current, manifest["version"], manifest["keep"] or "nothing")
     else:
         log.info("installed add-on %s %s", addon_id, manifest["version"])
-    return {**manifest, "action": action, "previous_version": current}
+    return {**manifest, "action": action, "previous_version": current, "compat": fit}
+
+
+OWNED = "pip-owned.json"          # Python packages that installing this add-on added (so removing it can take them out)
+
+
+def _package_name(requirement):
+    return re.split(r"[\[<>=!~;\s]", requirement, 1)[0].lower().replace("_", "-")
+
+
+def _installed_packages(names):
+    import importlib.metadata as md
+    found = []
+    for n in names:
+        try:
+            md.version(n)
+            found.append(n)
+        except md.PackageNotFoundError:
+            pass
+    return found
+
+
+def _read_owned(base):
+    try:
+        return [str(n) for n in json.loads((Path(base) / OWNED).read_text())]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def _stash_kept(base, keep, stash):
+    """Copy the "keep" paths out of the old data folder before it is replaced."""
+    shutil.rmtree(stash, ignore_errors=True)
+    root = Path(base).resolve()
+    for rel in keep:
+        src = (root / rel).resolve()
+        if not src.is_relative_to(root) or not src.exists() or src.is_symlink():
+            continue
+        dest = stash / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, dest, symlinks=False) if src.is_dir() else shutil.copy2(src, dest)
+
+
+def _restore_kept(stash, base):
+    if Path(stash).is_dir():
+        shutil.copytree(stash, base, dirs_exist_ok=True)
+        shutil.rmtree(stash, ignore_errors=True)
 
 
 def remove(addon_id):
+    """Take an add-on out completely: its code, everything it saved, its tile, its Continue Watching items,
+    its remote-button mappings, its waiting files and the Python packages only it needed."""
     if not ID.fullmatch(addon_id):
         raise AddonError("Unknown add-on")
-    shutil.rmtree(ADDONS / addon_id / "code", ignore_errors=True)
+    base = ADDONS / addon_id
+    owned = _read_owned(base)
+    with _lock:
+        shutil.rmtree(base, ignore_errors=True)
+        loaded.pop(addon_id, None)
+        state.edit(lambda d: d.update(disabled=[x for x in d["disabled"] if x != addon_id],
+                                      notices=[n for n in d.get("notices", []) if n.get("id") != addon_id]))
+        for token, (path, manifest, _) in list(_staged.items()):
+            if manifest.get("id") == addon_id:
+                Path(path).unlink(missing_ok=True)
+                _staged.pop(token, None)
     core.apps_store.edit(lambda apps: apps.__setitem__(slice(None), [a for a in apps if a.get("addon") != addon_id]))
-    core.events.push("apps")
-    loaded.pop(addon_id, None)
+    core.purge_app(addon_id)
+    _drop_packages(owned)
+    log.info("removed add-on %s completely", addon_id)
+
+
+def _drop_packages(owned):
+    """pip uninstall the packages an add-on added, unless PULSE or another add-on also needs them."""
+    if not owned:
+        return
+    needed = set()
+    files = [ROOT / "requirements.txt", ROOT / "requirements-voice.txt"]
+    for _, code, data_dir, _o in sources():
+        files.append(code / "requirements.txt")
+        needed.update(_read_owned(data_dir))
+    for f in files:
+        try:
+            needed.update(_package_name(l.split("#", 1)[0].strip()) for l in f.read_text().splitlines() if l.split("#", 1)[0].strip())
+        except OSError:
+            pass
+    drop = [n for n in owned if n not in needed and re.fullmatch(r"[a-z0-9][a-z0-9.-]*", n)]
+    if drop:
+        core.run([sys.executable, "-m", "pip", "uninstall", "-y", "--quiet", *drop], timeout=300)
+
+
+def notices():
+    """Installs and updates that have not been shown yet as a confirmation on the TV."""
+    return state.get().get("notices", [])
+
+
+def clear_notices():
+    state.edit(lambda d: d.update(notices=[]))
 
 
 def set_enabled(addon_id, on):
@@ -285,8 +451,9 @@ def listing():
             error = ""
         except (AddonError, ValueError, OSError) as e:
             manifest, error = {"id": addon_id, "name": addon_id, "version": "?", "description": "", "capabilities": []}, str(e)
+        fit = compatibility(manifest) if manifest.get("pulse") else {"status": "ok", "min": "", "max": ""}
         out.append({**{k: manifest.get(k) for k in ("id", "name", "version", "description", "capabilities")},
-                    "origin": origin, "enabled": addon_id not in state.get()["disabled"],
+                    "origin": origin, "compat": fit, "enabled": addon_id not in state.get()["disabled"],
                     "running": addon_id in loaded and not loaded[addon_id].get("error"),
                     "error": error or loaded.get(addon_id, {}).get("error", "")})
     return out
@@ -302,6 +469,33 @@ class AddonCore:
         self.PORT = core.PORT
         self.HOME_URL = core.HOME_URL
         self.DATA = core.DATA
+        self.PULSE_NAME = "PULSE TV Launcher"
+        self.PULSE_VERSION = __version__
+
+    @property
+    def pulse_version(self):
+        """The PULSE version that is running, such as "2.5.0"."""
+        return __version__
+
+    def compatibility(self):
+        """{"status": "ok" | "pulse_too_old" | "pulse_too_new", "pulse_version", "min", "max"}: how this PULSE fits the range
+        the add-on declared in manifest.json ("pulse": {"min", "max"}). Use it to warn or to fall back."""
+        manifest = loaded.get(self._id, {}).get("manifest")
+        return compatibility(manifest) if manifest else {"status": "ok", "pulse_version": __version__, "min": "", "max": ""}
+
+    def is_compatible(self, minimum="", maximum=""):
+        """True if the running PULSE is at least `minimum` and at most `maximum` (either may be left empty)."""
+        return compatibility({"pulse": {"min": minimum or "", "max": maximum or ""}})["status"] == "ok"
+
+    def program_hash(self):
+        """SHA-256 of PULSE's own program files (pulseos/*.py). Compare it with the value published for the release to
+        check that this PULSE is the genuine one. It cannot prove anything to code already running inside PULSE, so
+        treat it as a sanity check, not a security boundary."""
+        import hashlib
+        h = hashlib.sha256()
+        for path in sorted((ROOT / "pulseos").glob("*.py")):
+            h.update(path.name.encode() + b"\0" + path.read_bytes())
+        return h.hexdigest()
 
     def report_addon_watch(self, addon_id, item):
         if addon_id != self._id:
@@ -608,7 +802,11 @@ def main(argv):
             print(f"{m['name']} {info['installed_version']} is already installed; this file is {m['version']}.")
             return 1
         if info["action"] == "update":
-            print(f"Update from {info['installed_version']}: the old version and all of its saved data are deleted.")
+            keep = m["keep"]
+            print(f"Update from {info['installed_version']}: the old version and its saved data are deleted"
+                  + (f", except {', '.join(keep)}." if keep else "."))
+        if info["compat"]["status"] != "ok":
+            print(f"Warning: built for PULSE {info['compat']['min'] or '?'} to {info['compat']['max'] or 'any'}; this is {info['compat']['pulse_version']}.")
         print(f"{m['name']} {m['version']} (id {m['id']})\n{m['description']}\ncapabilities: {', '.join(m['capabilities']) or 'none'}"
               f"\npython packages: {', '.join(info['requirements']) or 'none'}\n\nAn add-on is a program that runs with PULSE's rights.")
         if "--yes" not in argv and input("Install it? [y/N] ").strip().lower() != "y":
